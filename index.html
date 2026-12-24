@@ -92,6 +92,7 @@ input[type=number]{width:76px}
 .w.tent{color:var(--mute)}
 .w.cur{outline:2px dashed var(--gold);outline-offset:2px}
 .w.flash{animation:fl .9s 2}
+.w.peekw{box-shadow:inset 0 -4px 0 var(--h)!important;background:var(--hb)!important;border-radius:6px}
 .w.warnw{box-shadow:inset 0 -4px 0 var(--e)!important;background:var(--eb)!important;border-radius:6px}
 .txt.hide .w.warnw:not(.ok){color:transparent}
 @keyframes fl{50%{background:var(--e);color:#fff}}
@@ -499,7 +500,7 @@ async function speak(items){
   if (vPlaying) return;
   vPlaying = true; liveState('speak');
   while (vq.length) await playOne(vq.shift());
-  vPlaying = false; muteUntil = Date.now() + 1200; R.lastOk = Date.now(); R.lastSpeech = 0;
+  vPlaying = false; muteUntil = Date.now() + 1200; R.voiceEnd = Date.now();
   liveState(R.on ? 'listen' : 'idle');
 }
 function liveState(st, t){
@@ -651,6 +652,36 @@ function takeCommand(list){
   const rest = list.slice(0, i).concat(list.slice(i + 1)).filter(t => !(t.n === 'علي' && list[i + 1] === t));
   return { list: rest, cmd: true };
 }
+/* أوامر أخرى بالصوت: «أعد» يرجعك لأول الآية، «كم أخطائي»، «وقف» ينهي التسميع */
+const CMD = { again: ['اعد', 'عيد', 'اعيد', 'كرر'], stop: ['وقف', 'توقف', 'خلاص'], count: ['اخطايي', 'اخطاي', 'اغلاطي'] };
+function otherCommand(list){
+  const exp = E[R.pos] && E[R.pos].n;
+  for (const k in CMD){
+    const i = list.findIndex(t => CMD[k].includes(t.n) && t.n !== exp);
+    if (i >= 0) return k;
+  }
+  return null;
+}
+function runCommand(k){
+  if (!R.on || Date.now() - (R.lastCmd || 0) < 3000) return;
+  R.lastCmd = Date.now();
+  if (k === 'stop'){ say('', 'وقّفنا التسميع.'); dict && dict.active() ? dict.stop() : finish(false); return; }
+  if (k === 'count'){
+    const ay = [...new Set((R.pend || []).map(x => ayahOf(x.i)).concat([...document.querySelectorAll('#txt .w.m-e')].map(el => +el.dataset.k.split(':')[0])))].sort((a, b) => a - b);
+    const t = R.err ? `أخطاؤك إلى الآن ${R.err}` + (ay.length ? `، في الآية ${ay.join(' و')}` : '') : 'ما عليك أخطاء إلى الآن، ما شاء الله';
+    say(R.err ? 'warn' : 'good', R.err ? `أخطاؤك إلى الآن: ${ar(R.err)}` + (ay.length ? ` — في الآية ${ay.map(ar).join('، ')}` : '') : t);
+    if (tts) tts.speak(t, { language: 'ar' }).catch(() => {});
+    return;
+  }
+  if (k === 'again'){
+    let v = ayahOf(Math.min(R.pos, E.length - 1));
+    if (R.pos > 0 && (R.pos >= E.length || ayahOf(R.pos - 1) !== v)) v = ayahOf(R.pos - 1);   // في أول آية جديدة: يقصد التي قبلها
+    const s0 = E.findIndex(e => +e.k.split(':')[0] === v);
+    for (let j = s0; j < E.length; j++) E[j].el.classList.remove('ok', 'peekw');
+    R.pos = s0; R.buf = []; R.lastOk = Date.now(); setCur();
+    say('', `أعد الآية ${ar(v)} من أولها`);
+  }
+}
 function resetRecite(){
   document.querySelectorAll('#txt .w').forEach(x => x.classList.remove('ok', 'tent', 'cur', 'flash'));
   const ks = E.map(e => +e.k.split(':')[0]);
@@ -669,7 +700,8 @@ async function finish(done){
   let txt;
   if (done && !R.err && !R.hint){ txt = 'ما شاء الله، أحسنت! أتممت التسميع بلا أخطاء.'; say('good', txt); if (!voiceOn()){ beep(660, .2); setTimeout(() => beep(880, .35), 160); } }
   else { txt = (done ? 'انتهى التسميع.' : 'توقف التسميع.') + ` الأخطاء: ${R.err}، والتلقين: ${R.hint}.`;
-         say(R.err ? 'bad' : 'warn', `${done ? 'انتهى التسميع' : 'توقف التسميع'} — سورة ${n} ${rng}: الأخطاء ${ar(R.err)}، التلقين ${ar(R.hint)}`); }
+         const ay = [...new Set([...document.querySelectorAll('#txt .w.m-e, #txt .w.m-h')].map(el => +el.dataset.k.split(':')[0]))].sort((a, b) => a - b);
+         say(R.err ? 'bad' : 'warn', `${done ? 'انتهى التسميع' : 'توقف التسميع'} — سورة ${n} ${rng}: الأخطاء ${ar(R.err)}، التلقين ${ar(R.hint)}` + (ay.length ? `<br>راجع الآيات: ${ay.map(ar).join('، ')}` : '')); }
   document.querySelectorAll('#txt .w').forEach(x => x.classList.add('ok'));
   if (voiceOn() && done){ stopVoice(); speak([pick(!R.err && !R.hint ? 'end0' : R.err <= 2 ? 'end1' : 'end2')]); }
   else if (tts && done) tts.speak(txt, { language: 'ar' }).catch(() => {});
@@ -698,10 +730,22 @@ setInterval(() => {
   if (!R.on) return;
   const hs = +$('#hintS').value; if (!hs || !R.on) return;
   const now = Date.now();
-  if (muted() || !R.ready || askMode()) return;
-  if (now - R.lastOk > hs * 1000 && now - R.lastSpeech > 2500 && R.pos < E.length){
-    if (voiceOn() && !R.focused){ R.focused = true; R.lastOk = now; say('warn', 'ركّز… تذكّر'); speak([pick('focus')]); return; }
-    R.focused = false;
+  if (muted() || !R.ready || $('#modeS').value === 'ask' || R.pos >= E.length) return;
+  // التردد: «ها؟» ثم أول الكلمة ثم الكلمة كاملة، كما يفعل الشيخ
+  if (R.stallAt !== R.lastOk){ R.stallAt = R.lastOk; R.stage = 0; document.querySelectorAll('#txt .peekw').forEach(x => x.classList.remove('peekw')); }
+  const idle = now - Math.max(R.lastOk, R.voiceEnd || 0), silent = now - (R.lastSpeech || 0);
+  if (silent < 1500 || !R.started && idle < hs * 1000) return;
+  if (R.stage === 0 && idle > hs * 350){
+    R.stage = 1; say('warn', 'ها؟ تذكّر…'); if (voiceOn()) speak([pick('focus')]); return;
+  }
+  if (R.stage === 1 && idle > hs * 300){
+    R.stage = 2; const e = E[R.pos];
+    const first = (e.w.match(/^[\u0621-\u064A\u0671][\u064B-\u065F\u0670\u06D6-\u06ED\u08F0-\u08FF]*/) || [e.w.charAt(0)])[0];
+    e.el.classList.add('peekw'); say('warn', `تذكّر… أول الكلمة: ${q(first)}…`); return;
+  }
+  if (R.stage === 2 && idle > hs * 350){
+    R.stage = 3; R.focused = false;
+    document.querySelectorAll('#txt .peekw').forEach(x => x.classList.remove('peekw'));
     const e = E[R.pos]; R.hint++; if (voiceOn()) speak([pick('listen'), wordAudio(e.k)]); markAt(R.pos, 'h'); R.pos++; R.started = true; R.buf = []; R.lastOk = now;
     say('warn', `تلقين: ${q(e.w)} — أكمل من بعدها`); if (!voiceOn()) beep(520, .25, .1);
     setCur(); if (R.pos >= E.length) finish(true);
@@ -739,6 +783,7 @@ function feedPartial(text){
   if (!text) return;
   const c = takeCommand(toks(text));
   if (c.cmd && Date.now() - (R.lastCmd || 0) > 4000){ reply(); return; }
+  const oc = otherCommand(c.list); if (oc){ runCommand(oc); return; }
   run(R, c.list).ev.forEach(x => { if (x.t === 'ok') E[x.i].el.classList.add('tent'); });
 }
 function feedFinal(text){
@@ -747,6 +792,7 @@ function feedFinal(text){
   document.querySelectorAll('#txt .tent').forEach(x => x.classList.remove('tent'));
   const c = takeCommand(toks(text));
   if (c.cmd && Date.now() - (R.lastCmd || 0) > 4000){ reply(); }
+  const oc = otherCommand(c.list); if (oc){ runCommand(oc); return; }
   const r = run(R, c.list);
   if (muted()){
     // والشيخ يتكلم: نقبل الكلمات الصحيحة فقط ولا نحكم بخطأ (قد يكون الميكروفون التقط صوت الشيخ)
@@ -1303,7 +1349,7 @@ const timer = setTimeout(() => { if (!live) setStatus(); }, 10000);
       const C = webSpeech();
       if (C){
         TL.setCommandListener(C);
-        const onCmd = ({ text }) => { if (dict !== TL || !R.on || muted() || !text) return; if (takeCommand(toks(text)).cmd && Date.now() - (R.lastCmd || 0) > 3000) reply(); };
+        const onCmd = ({ text }) => { if (dict !== TL || !R.on || muted() || !text) return; const L = toks(text); if (takeCommand(L).cmd && Date.now() - (R.lastCmd || 0) > 3000) { reply(); return; } const k = otherCommand(L); if (k) runCommand(k); };
         C.onPartial(onCmd); C.onFinal(onCmd);
         C.onState(({ state }) => { if (state === 'idle' && dict === TL && R.on && $('#live').dataset.s){ setTimeout(() => { if (dict === TL && R.on) try { C.start().catch(() => {}); } catch(_) {} }, 400); } });
       }
