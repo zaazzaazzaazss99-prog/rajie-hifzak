@@ -159,6 +159,7 @@ body.focus .bar .f,body.focus .bar .modes{opacity:.45;pointer-events:none}
           <label><input type="checkbox" id="hide" checked> إخفاء النص</label>
           <label><input type="checkbox" id="voiceOn" checked> ردّ الشيخ بالصوت</label>
           <label>الرد <select id="modeS"><option value="alert">ينبّهني فوراً، ويرد إذا قلت «رُدّ»</option><option value="now">ينبّهني ويصحّح فوراً</option><option value="ask">يسكت حتى أقول «رُدّ»</option></select></label>
+          <label>صوت القارئ في الرد <select id="rcS"><option value="husary">الحصري</option><option value="dosari">ياسر الدوسري</option><option value="alafasy">العفاسي</option><option value="minshawi">المنشاوي</option></select></label>
           <button class="rec reply" id="replyB" type="button" hidden>رُدّ عليّ</button>
           <label>محرك السماع <select id="engS"><option value="tilawa">تلاوة: يتابعك كلمة بكلمة (الأفضل)</option><option value="tarteel">ترتيل</option><option value="chrome">كروم (أقل دقة)</option></select></label>
           <label>التلقين بعد <select id="hintS"><option value="0">بدون</option><option value="5">٥ ثوانٍ</option><option value="8" selected>٨ ثوانٍ</option><option value="12">١٢ ثانية</option></select></label>
@@ -478,8 +479,40 @@ const CL = [
 const clipSrc = id => LS.get('q_clip_' + id, null) || CLIPS[id];
 const pick = k => { const a = CL.filter(c => c.k === k); return clipSrc(a[Math.floor(Math.random() * a.length)].id); };
 const pad3 = n => String(n).padStart(3, '0');
-const wordAudio = k => { const [v, w] = k.split(':'); return [`https://audio.qurancdn.com/wbw/${pad3(surah)}_${pad3(v)}_${pad3(w)}.mp3`, ayahUrl(+v)]; };
-const ayahUrl = v => `https://everyayah.com/data/Husary_128kbps/${pad3(surah)}${pad3(v)}.mp3`;
+const wbw = k => { const [v, w] = k.split(':'); return `https://audio.qurancdn.com/wbw/${pad3(surah)}_${pad3(v)}_${pad3(w)}.mp3`; };
+/* الرد بصوت قارئ: مقطع من تلاوته يبدأ من الكلمة المطلوبة، وإن تعذّر توقيت الكلمات فالآية كاملة بصوته */
+const RC = { husary: { q: 6, e: 'Husary_128kbps' }, dosari: { q: 0, e: 'Yasser_Ad-Dussary_128kbps' }, alafasy: { q: 7, e: 'Alafasy_128kbps' }, minshawi: { q: 9, e: 'Minshawy_Murattal_128kbps' } };
+const rc = () => RC[($('#rcS') || {}).value] || RC.husary;
+const ayahUrl = v => `https://everyayah.com/data/${rc().e}/${pad3(surah)}${pad3(v)}.mp3`;
+const SEG = {};
+function segLoad(){
+  const r = rc(); if (!r.q) return Promise.resolve(null);
+  const key = r.q + ':' + surah;
+  if (!SEG[key]) SEG[key] = fetch(`https://api.qurancdn.com/api/qdc/audio/reciters/${r.q}/audio_files?chapter=${surah}&segments=true`)
+    .then(x => x.ok ? x.json() : null).then(j => {
+      const f = j && j.audio_files && j.audio_files[0]; if (!f || !f.audio_url) return null;
+      const vt = {};
+      (f.verse_timings || []).forEach(t => { const v = +String(t.verse_key).split(':')[1]; vt[v] = (t.segments || []).filter(x => x && x.length >= 3).map(x => x.slice(-3)); });
+      return { url: f.audio_url, vt };
+    }).catch(() => null);
+  SEG[key].then(x => { if (!x) delete SEG[key]; });
+  return SEG[key];
+}
+const tlOf = (v, j) => { const m = TL_MERGE[surah + ':' + v]; return (m && j > m) ? j + 1 : j; };  // ترقيم كلماتنا ← ترقيم المصحف الإلكتروني
+function recite(k, n){
+  const [v, w] = k.split(':').map(Number); n = n || 2;
+  return { lazy: async () => {
+    const S = await Promise.race([segLoad(), new Promise(r => setTimeout(() => r(null), 3000))]);
+    const sg = S && S.vt[v];
+    if (sg && sg.length){
+      const m = TL_MERGE[surah + ':' + v], we = w + n - 1, te = (m && we >= m) ? we + 1 : we;
+      const a = sg.find(x => x[0] === tlOf(v, w)), b = sg.find(x => x[0] === te) || sg[sg.length - 1];
+      if (a && b && b[2] > a[1]) return `${S.url}#t=${(a[1] / 1000).toFixed(2)},${(b[2] / 1000 + 0.2).toFixed(2)}`;
+    }
+    return n === 1 ? [wbw(k), ayahUrl(v)] : ayahUrl(v);
+  } };
+}
+const wordAudio = k => recite(k, 1);
 const vAudio = new Audio();
 let vq = [], vPlaying = false, muteUntil = 0;
 const voiceOn = () => $('#voiceOn').checked;
@@ -488,8 +521,11 @@ window.__busy = muted;
 function playOne(item){
   return new Promise(res => {
     const srcs = Array.isArray(item) ? item : [item]; let i = 0, done = false, t = null;
-    const end = () => { if (done) return; done = true; clearTimeout(t); vAudio.onended = vAudio.onerror = null; res(); };
-    const next = () => { if (done) return; if (i >= srcs.length) return end(); vAudio.src = srcs[i++]; vAudio.play().catch(next); };
+    const end = () => { if (done) return; done = true; clearTimeout(t); vAudio.onended = vAudio.onerror = vAudio.ontimeupdate = vAudio.onpause = null; res(); };
+    let stopAt = 0;
+    const next = () => { if (done) return; if (i >= srcs.length) return end(); const u = srcs[i++]; const m = /#t=([\d.]+),([\d.]+)$/.exec(u); stopAt = m ? +m[2] : 0; vAudio.src = u; vAudio.play().catch(next); };
+    vAudio.ontimeupdate = () => { if (stopAt && vAudio.currentTime >= stopAt){ vAudio.pause(); end(); } };
+    vAudio.onpause = () => { if (stopAt && vAudio.currentTime >= stopAt - 0.3) end(); };
     vAudio.onended = end; vAudio.onerror = next; t = setTimeout(end, 45000); next();
   });
 }
@@ -499,7 +535,7 @@ async function speak(items){
   vq.push(...items.filter(Boolean));
   if (vPlaying) return;
   vPlaying = true; liveState('speak');
-  while (vq.length) await playOne(vq.shift());
+  while (vq.length){ let it = vq.shift(); if (it && it.lazy){ try { it = await it.lazy(); } catch(_) { it = null; } } if (it) await playOne(it); }
   vPlaying = false; muteUntil = Date.now() + 1200; R.voiceEnd = Date.now();
   liveState(R.on ? 'listen' : 'idle');
 }
@@ -591,15 +627,18 @@ function apply(ev){
       if (alertMode()){                               // ينبّه فوراً ويشير لمكان الخطأ دون أن يكشف الكلمة
         e.el.classList.add('warnw'); e.el.classList.remove('flash'); void e.el.offsetWidth; e.el.classList.add('flash');
         const r = e.el.getBoundingClientRect(); if (r.top < 120 || r.bottom > innerHeight - 100) e.el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        bad = (x.t === 'skip' ? 'نقصت كلمة' : 'خطأ في كلمة') + ` في الآية ${ar(ayahOf(x.i))} — مكانها مؤشَّر بالأحمر. صحّحها أو قل «رُدّ»`;
+        bad = (x.t === 'ayah' ? `نقصتك آية — الآية ${ar(ayahOf(x.i))}` : (x.t === 'many' ? 'نقصتك كلمات' : x.t === 'skip' ? 'نقصت كلمة' : 'خطأ في كلمة') + ` في الآية ${ar(ayahOf(x.i))}`) + ' — مكانها مؤشَّر بالأحمر. ارجع وصحّحها أو قل «رُدّ»';
         vo = [x.t === 'skip' ? pick('missed') : clipSrc(5)];
+        holdAt(x.i);
       }
       return;
     }
     const v = ayahOf(x.i);
     R.err++; markAt(x.i, 'e'); R.ayErr[v] = (R.ayErr[v] || 0) + 1; R.needFix = true;
-    if (x.t === 'skip'){ bad = `سقطت كلمة: ${q(e.w)}`; if (!vo || vo.length < 2) vo = [pick('missed'), wordAudio(e.k)]; }
-    else { bad = x.h ? `قلتَ «${esc(x.h)}» والصواب ${q(e.w)}` : `أخطأت في ${q(e.w)}`; vo = [pick('wrong'), wordAudio(e.k)]; }
+    holdAt(x.i);
+    if (x.t === 'ayah'){ bad = `نقصتك الآية ${ar(v)} — اسمعها ثم أعدها`; vo = [clipSrc(5), ayahUrl(v)]; }
+    else if (x.t === 'skip' || x.t === 'many'){ bad = `سقطت ${x.t === 'many' ? 'كلمات من' : 'كلمة:'} ${q(e.w)}`; if (!vo || vo.length < 2) vo = [x.t === 'many' ? clipSrc(5) : pick('missed'), recite(e.k, x.t === 'many' ? 3 : 2)]; }
+    else { bad = x.h ? `قلتَ «${esc(x.h)}» والصواب ${q(e.w)}` : `أخطأت في ${q(e.w)}`; vo = [pick('wrong'), recite(e.k, 2)]; }
     if (R.ayErr[v] >= 2 && !R.rep[v]) again = v;
   });
   if (again && !askMode()){
@@ -618,11 +657,24 @@ function apply(ev){
 }
 const PG = JSON.parse(document.getElementById('pg').textContent);
 const pageOf = i => PG[surah - 1][ayahOf(i) - 1];
+/* لا يتجاوز الخطأ: يقف الشيخ عند أول خطأ حتى تعيده صحيحاً */
+function holdAt(i){
+  if (!dict || !dict.isTilawa || $('#modeS').value === 'ask') return;
+  if (R.hold != null && R.hold <= i) return;
+  R.hold = i; R.holdBack = false; R.holdPass = 0; R.nagAt = Date.now(); R.pos = i;
+}
+function nag(kind){
+  const now = Date.now(); if (now - (R.nagAt || 0) < 4500 || muted()) return; R.nagAt = now;
+  say('bad', kind === 'still' ? 'لا، ما زالت خطأ. أعدها أو قل «رُدّ»' : `قف! ارجع — عندك خطأ في الآية ${ar(ayahOf(R.hold))}، لا تتجاوزه`);
+  speak([clipSrc(5)]); try { navigator.vibrate && navigator.vibrate(200); } catch(_) {}
+}
 const askMode = () => $('#modeS').value !== 'now';       // التصحيح ينتظر «رُدّ»
 const alertMode = () => $('#modeS').value === 'alert';  // لكن التنبيه فوري
 $('#modeS').value = LS.get('q_mode_v', 0) === 2 ? LS.get('q_mode', 'alert') : 'alert';
 LS.set('q_mode_v', 2); LS.set('q_mode', $('#modeS').value);
 $('#modeS').addEventListener('change', () => LS.set('q_mode', $('#modeS').value));
+$('#rcS').value = LS.get('q_rc', 'husary'); if (!RC[$('#rcS').value]) $('#rcS').value = 'husary';
+$('#rcS').addEventListener('change', () => { LS.set('q_rc', $('#rcS').value); segLoad(); });
 /* الرد عند الطلب: يصحّح ما فاتك، وإن لم يكن هناك خطأ يلقّنك الكلمة التالية */
 function reply(){
   if (!R.on) return;
@@ -633,10 +685,12 @@ function reply(){
     pend.forEach(x => {
       const e = E[x.i]; markAt(x.i, 'e');
       e.el.classList.remove('warnw');
-      vo.push(alertMode() ? clipSrc(6) : pick(x.t === 'skip' ? 'missed' : 'wrong'), wordAudio(e.k));
-      msg.push(x.t === 'skip' ? `سقطت ${q(e.w)}` : x.h ? `«${esc(x.h)}» والصواب ${q(e.w)}` : `الصواب ${q(e.w)}`);
+      if (x.t === 'ayah'){ vo.push(ayahUrl(ayahOf(x.i))); msg.push(`نقصتك الآية ${ar(ayahOf(x.i))}، اسمعها`); }
+      else { vo.push(recite(e.k, x.t === 'many' ? 3 : 2)); msg.push(x.t === 'skip' || x.t === 'many' ? `سقطت ${q(e.w)}` : x.h ? `«${esc(x.h)}» والصواب ${q(e.w)}` : `الصواب ${q(e.w)}`); }
     });
-    say('bad', 'الرد: ' + msg.join('، ')); speak(vo);
+    say('bad', 'الرد: ' + msg.join('، ') + (R.hold != null ? ' — أعدها الآن صحيحة' : '')); speak(vo);
+  } else if (R.hold != null){                         // سبق الرد: يعيد إسماعك الصواب
+    const e = E[R.hold]; say('bad', `الصواب ${q(e.w)} — أعدها الآن`); speak([recite(e.k, 2)]);
   } else if (R.pos < E.length){
     const e = E[R.pos]; R.hint++; markAt(R.pos, 'h'); R.pos++; R.started = true; R.buf = []; R.lastOk = Date.now();
     say('warn', `تلقين: ${q(e.w)} — أكمل من بعدها`); speak([pick('listen'), wordAudio(e.k)]);
@@ -730,7 +784,7 @@ setInterval(() => {
   if (!R.on) return;
   const hs = +$('#hintS').value; if (!hs || !R.on) return;
   const now = Date.now();
-  if (muted() || !R.ready || $('#modeS').value === 'ask' || R.pos >= E.length) return;
+  if (muted() || !R.ready || $('#modeS').value === 'ask' || R.pos >= E.length || R.hold != null) return;
   // التردد: «ها؟» ثم أول الكلمة ثم الكلمة كاملة، كما يفعل الشيخ
   if (R.stallAt !== R.lastOk){ R.stallAt = R.lastOk; R.stage = 0; document.querySelectorAll('#txt .peekw').forEach(x => x.classList.remove('peekw')); }
   const idle = now - Math.max(R.lastOk, R.voiceEnd || 0), silent = now - (R.lastSpeech || 0);
@@ -887,7 +941,19 @@ function tilawaEngine(){
   const emit = (k, v) => H[k].forEach(fn => { try { fn(v); } catch(_) {} });
   let st = 'idle', T = null, loading = null, sess = null, stream = null, src = null, proc = null, ctx = null;
   let level = 0, draining = false, pending = new Map(), cmdSide = null, sus = new Map();
-  let passed = new Map(), revealT = null, flaggedId = new Map();
+  let passed = new Map(), revealT = null, flaggedId = new Map(), badIds = new Set();
+  // أعادها صحيحة: يكمل الشيخ من بعدها
+  function unhold(b, upto, record){
+    R.hold = null; R.holdBack = false; R.holdPass = 0; R.lastHeard = 0;
+    E[b].el.classList.remove('warnw');
+    if (record){ R.pend = (R.pend || []).filter(p => p.i !== b); if (!marks[E[b].k]) markAt(b, 'e'); }
+    const now = Date.now();
+    for (let j = b + 1; j <= upto && j < E.length; j++) if (!E[j].el.classList.contains('ok')) passed.set(j, now - 700);
+    R.pos = Math.max(b + 1, upto + 1); R.lastOk = now; setCur();
+    if (record){ say('good', 'أحسنت، هكذا. أكمل'); R.badAt = now; speak([pick('fixed')]); }
+    revealTick(false);
+    if (R.pos >= E.length) setTimeout(() => { if (R.on) { revealTick(true); dict.drain && dict.drain(); } }, 900);
+  }
   // تظهر الكلمة بعد أن يتجاوزها القارئ بلحظة، حتى لا ينكشف الصواب قبل أن يُحكم على الكلمة
   const suspectedAt = j => { for (const x of sus.values()) if (x.i === j) return true; return false; };
   function revealTick(all){
@@ -895,7 +961,7 @@ function tilawaEngine(){
     for (const [j, t] of [...passed].sort((a, b) => a[0] - b[0])){
       if (!all && now - t < 650) continue;
       passed.delete(j);
-      if ((R.flagged && R.flagged[j]) || (!all && suspectedAt(j))) continue;
+      if ((R.flagged && R.flagged[j]) || (!all && suspectedAt(j)) || (R.hold != null && j > R.hold)) continue;
       if (!E[j].el.classList.contains('ok')) ev.push({ t: 'ok', i: j });
     }
     if (ev.length) apply(ev);
@@ -905,7 +971,7 @@ function tilawaEngine(){
   function promote(){
     const now = Date.now();
     for (const [id, x] of sus){
-      if (R.flagged && R.flagged[x.i]){ sus.delete(id); continue; }
+      if ((R.flagged && R.flagged[x.i]) || (R.hold != null && x.i > R.hold)){ sus.delete(id); continue; }
       if (R.pos > x.i + 1 && now - x.at > 350){
         sus.delete(id); pending.delete(id);
         R.flagged = R.flagged || {}; R.flagged[x.i] = 1; flaggedId.set(id, x.i); passed.delete(x.i);
@@ -925,6 +991,8 @@ function tilawaEngine(){
     try { T = await loading; } catch(e){ loading = null; throw e; }
     return T;
   }
+  // نقص مقطع يبدأ من أول الآية = نقص آية، لا كلمة
+  const kindOf = (e, i) => e.errorClass === 'wrong_word' ? 'wrong' : e.errorClass === 'skipped_passage' ? (E[i].k.endsWith(':1') ? 'ayah' : 'many') : 'skip';
   const idxOf = w => { if (!w || w.surah !== surah) return -1; const k = w.ayah + ':' + tlWord(w.surah, w.ayah, w.word); return E.findIndex(e => e.k === k); };
   function onEvent(e){
     if (!R.on) return;
@@ -934,6 +1002,23 @@ function tilawaEngine(){
       const i = idxOf(o.word); if (i < 0) return;
       R.started = true; R.lastOk = Date.now();
       const now = Date.now();
+      if (R.hold != null){
+        const b = R.hold;
+        if (i <= b){ if (!R.holdBack){ R.holdBack = true; badIds.clear(); } R.holdPass = 0; R.pos = Math.min(i + 1, b); setCur(); return; }
+        if (R.holdBack){
+          if (!R.holdPass){
+            const t0 = R.holdPass = now;
+            setTimeout(() => {
+              if (R.hold !== b || R.holdPass !== t0 || !R.on) return;
+              if (badIds.size){ R.holdBack = false; R.holdPass = 0; nag('still'); return; }
+              unhold(b, R.lastHeard || i, true);
+            }, 1100);
+          }
+          R.lastHeard = i; return;
+        }
+        if (i > b + 1) nag('go');
+        return;
+      }
       if (i >= R.pos){
         for (let j = Math.max(0, R.pos - 1); j < i; j++) if (!passed.has(j) && !E[j].el.classList.contains('ok')) passed.set(j, now);
         R.pos = i + 1; setCur();
@@ -946,18 +1031,23 @@ function tilawaEngine(){
     if (e.type === 'checker'){
       const i = idxOf(e.location);
       if (e.state === 'resolved' || e.state === 'uncertain'){
-        pending.delete(e.id); sus.delete(e.id);
+        pending.delete(e.id); sus.delete(e.id); badIds.delete(e.id);
         if (e.state === 'resolved' && flaggedId.has(e.id)){          // صحّح بنفسه بعد التنبيه
           const j = flaggedId.get(e.id); flaggedId.delete(e.id);
           const before = (R.pend || []).length;
           R.pend = (R.pend || []).filter(p => p.i !== j);
           if (R.pend.length < before){ R.err = Math.max(0, R.err - 1); E[j].el.classList.remove('warnw'); if (R.flagged) delete R.flagged[j]; apply([{ t: 'ok', i: j }]); say('good', 'أحسنت، صحّحتها'); }
+          if (R.hold === j) unhold(j, Math.max(j, R.lastHeard || j), false);
         }
         return;
       }
       if (i < 0 || e.errorClass === 'added_word') return;              // الكلمة الزائدة قد تكون «رُدّ» نفسها
+      if (R.hold != null){                                             // واقف عند خطأ: ما بعده لا يُحسب
+        if (i === R.hold && R.holdBack){ badIds.add(e.id); if (e.state === 'confirmed'){ R.holdBack = false; R.holdPass = 0; nag('still'); } }
+        return;
+      }
       if (e.state === 'suspected'){
-        const x = { t: e.errorClass === 'wrong_word' ? 'wrong' : 'skip', i, at: Date.now() };
+        const x = { t: kindOf(e, i), i, at: Date.now() };
         if (!sus.has(e.id)) sus.set(e.id, x);
         if (askMode()) pending.set(e.id, x);
         return;
@@ -966,7 +1056,7 @@ function tilawaEngine(){
         pending.delete(e.id); sus.delete(e.id);
         if (R.flagged && R.flagged[i]) return;
         R.flagged = R.flagged || {}; R.flagged[i] = 1; flaggedId.set(e.id, i); passed.delete(i);
-        apply([{ t: e.errorClass === 'wrong_word' ? 'wrong' : 'skip', i }]);
+        apply([{ t: kindOf(e, i), i }]);
       }
     }
   }
@@ -1003,7 +1093,7 @@ function tilawaEngine(){
     takePending(){ const a = [...pending.values()]; pending.clear(); a.forEach(x => { R.flagged = R.flagged || {}; R.flagged[x.i] = 1; }); return a; },
     async start(){
       if (st !== 'idle') return;
-      setSt('starting'); draining = false; pending.clear(); sus.clear(); passed.clear(); flaggedId.clear();
+      setSt('starting'); draining = false; pending.clear(); sus.clear(); passed.clear(); flaggedId.clear(); badIds.clear(); segLoad();
       clearInterval(revealT); revealT = setInterval(() => { if (R.on) revealTick(false); }, 150);
       try { await load(); } catch(e){ setSt('idle', 'model_error'); throw { code: 'model_error', message: String(e) }; }
       if (st !== 'starting') throw { code: 'stopped', message: '' };
