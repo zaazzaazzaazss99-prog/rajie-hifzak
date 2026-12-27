@@ -163,11 +163,11 @@ body.focus .bar .f,body.focus .bar .modes{opacity:.45;pointer-events:none}
           <label>صوت القارئ في الرد <select id="rcS"><option value="husary">الحصري</option><option value="dosari">ياسر الدوسري</option><option value="alafasy">العفاسي</option><option value="minshawi">المنشاوي</option></select></label>
           <label>دقة السماع <select id="accS"><option value="haraka">الحفظ + الحروف والحركات</option><option value="hifz">الحفظ فقط</option><option value="tajweed">مع التجويد (تجريبي)</option></select></label>
           <button class="rec reply" id="replyB" type="button" hidden>رُدّ عليّ</button>
-          <label>محرك السماع <select id="engS"><option value="tilawa">تلاوة: يتابعك كلمة بكلمة (الأفضل)</option><option value="tarteel">ترتيل</option><option value="chrome">كروم (أقل دقة)</option></select></label>
+          <label>محرك السماع <select id="engS"><option value="tilawa">تلاوة: يتابعك كلمة بكلمة (الأفضل)</option><option value="tilawa2">تلاوة — الإصدار السابق</option><option value="tarteel">ترتيل</option><option value="chrome">كروم (أقل دقة)</option></select></label>
           <label>التلقين بعد <select id="hintS"><option value="0">بدون</option><option value="5">٥ ثوانٍ</option><option value="8" selected>٨ ثوانٍ</option><option value="12">١٢ ثانية</option></select></label>
         </div>
         <div class="msg" id="msg">اختر السورة والآيات ثم اضغط «ابدأ التسميع» واقرأ من حفظك.</div>
-        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:6px"><button id="logB" type="button" style="background:none;border:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:0">نسخ سجل الجلسة</button><span>الإصدار: ٢٧ ديسمبر — ٣</span></div>
+        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:6px"><button id="logB" type="button" style="background:none;border:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:0">نسخ سجل الجلسة</button><span>الإصدار: ٢٧ ديسمبر — ٤</span></div>
         <div style="font-size:11px;color:var(--mute);margin-top:4px">السماع بمحرك «تلاوة» مفتوح المصدر (tilawa.dev، النموذج بترخيص CC BY 4.0) · النص المرجعي: <a href="https://tanzil.net" target="_blank" rel="noopener" style="color:inherit">tanzil.net</a></div>
         <div class="heard" id="heard"></div>
         <div class="kb" id="kb" hidden>
@@ -673,7 +673,7 @@ function nag(kind){
   say('bad', kind === 'still' ? 'لا، ما زالت خطأ. أعدها أو قل «رُدّ»' : `قف! ارجع — عندك خطأ في الآية ${ar(ayahOf(R.hold))}، لا تتجاوزه`);
   speak([clipSrc(5)]); try { navigator.vibrate && navigator.vibrate(200); } catch(_) {}
 }
-const APPV = '٢٧ ديسمبر — ٣';
+const APPV = '٢٧ ديسمبر — ٤';
 const askMode = () => $('#modeS').value !== 'now';       // التصحيح ينتظر «رُدّ»
 const alertMode = () => $('#modeS').value === 'alert';  // لكن التنبيه فوري
 $('#modeS').value = LS.get('q_mode_v', 0) === 2 ? LS.get('q_mode', 'alert') : 'alert';
@@ -1006,12 +1006,17 @@ function tilawaEngine(){
     if (T) return T;
     if (!loading) loading = (async () => {
       const threads = self.crossOriginIsolated ? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1)) : 1;
-      const onProgress = p => { if (p && typeof p.fraction === 'number') emit('g', Math.round(p.fraction * 100)); };
-      try {                                       // الإصدار ٣ (نموذج أدق ويسمع الحركات)، محفوظ مع الموقع
-        const W = await import(TL3_URL);
-        const t = await W.createTilawa({ telemetry: false, threads, wasmPaths: ORT_WASM, onProgress });
+      let lastP = Date.now();
+      const onProgress = p => { lastP = Date.now(); if (p && typeof p.fraction === 'number') emit('g', Math.round(p.fraction * 100)); };
+      if (LS.get('q_eng', '') !== 'tilawa2') try {   // الإصدار ٣: أدق ويسمع الحروف والحركات
+        const t = await new Promise((res, rej) => {
+          // إن توقف التحميل ٣٠ ثانية أو تعطّل: نرجع للإصدار السابق بدل أن يعلق
+          const iv = setInterval(() => { if (Date.now() - lastP > 30000){ clearInterval(iv); rej(new Error('v3 stalled')); } }, 2000);
+          import(TL3_URL).then(W => W.createTilawa({ telemetry: false, threads, wasmPaths: ORT_WASM, onProgress }))
+            .then(x => { clearInterval(iv); res(x); }, e => { clearInterval(iv); rej(e); });
+        });
         TLV = 3; logE('engine v3'); return t;
-      } catch(e){ TLERR = String(e && e.message || e).slice(0, 160); logE('v3 failed: ' + TLERR); }
+      } catch(e){ TLERR = String(e && e.message || e).slice(0, 160); logE('v3 failed: ' + TLERR); try { toast('المحرك الجديد ما اشتغل على جهازك، شغّلت السابق'); } catch(_) {} }
       const W = await import(TL_URL);             // احتياط: الإصدار السابق
       const t = await W.createTilawa({ telemetry: false, tier: 'auto', threads, wasmPaths: ORT_WASM, onProgress });
       TLV = 2; logE('engine v2'); return t;
@@ -1165,8 +1170,9 @@ function tilawaEngine(){
       if (st !== 'idle') return;
       setSt('starting'); draining = false; pending.clear(); sus.clear(); passed.clear(); flaggedId.clear(); badIds.clear(); segLoad();
       clearInterval(revealT); revealT = setInterval(() => { if (R.on) revealTick(false); }, 150);
-      try { await load(); } catch(e){ setSt('idle', 'model_error'); throw { code: 'model_error', message: String(e) }; }
-      if (st !== 'starting') throw { code: 'stopped', message: '' };
+      const micP = mic().then(() => true, e => e);   // المايك يفتح فوراً، والمحرك يتجهز بالتوازي
+      try { await load(); } catch(e){ await micP; release(); setSt('idle', 'model_error'); throw { code: 'model_error', message: String(e) }; }
+      if (st !== 'starting'){ await micP; release(); throw { code: 'stopped', message: '' }; }
       const a = +E[0].k.split(':')[0], b = +E[E.length - 1].k.split(':')[0];
       const acc = $('#accS').value;
       const pol = TLV === 3 ? { confirm: { after: 'next-word' }, confirmOmission: { afterWords: 2 }, pronunciation: acc === 'tajweed' ? true : acc === 'haraka' ? { classes: ACC_CLASSES.haraka } : false } : { confirm: { after: 'next-word' } };
@@ -1174,7 +1180,8 @@ function tilawaEngine(){
       try { sess = T.startMemorization({ surah, fromAyah: a, toAyah: b }, pol); }
       catch(e){ logE('policy rejected: ' + e.message); sess = T.startMemorization({ surah, fromAyah: a, toAyah: b }, { confirm: { after: 'next-word' } }); }
       sess.subscribe(onEvent);
-      try { await mic(); } catch(e){ release(); await endSession(); setSt('idle', 'not_granted'); throw { code: 'not_granted', message: String(e) }; }
+      const mres = await micP;
+      if (mres !== true){ logE('mic failed: ' + (mres && mres.name || mres)); release(); await endSession(); setSt('idle', 'not_granted'); throw { code: 'not_granted', message: String(mres) }; }
       if (st !== 'starting'){ release(); await endSession(); throw { code: 'stopped', message: '' }; }
       if (cmdSide && !/iPhone|iPad|iPod/.test(navigator.userAgent)){ try { cmdSide.start().catch(() => {}); } catch(_) {} }
       setSt('listening');
@@ -1524,15 +1531,15 @@ const timer = setTimeout(() => { if (!live) setStatus(); }, 10000);
     }
     const pickEngine = () => {
       const v = $('#engS').value; LS.set('q_eng', v);
-      dict = (v === 'tilawa' && TL) ? TL : (v === 'tarteel' && T) ? T : (W || TL || T);
+      dict = ((v === 'tilawa' || v === 'tilawa2') && TL) ? TL : (v === 'tarteel' && T) ? T : (W || TL || T);
       if (dict === TL){ setTimeout(() => { if (!R.on) TL.preload().then(() => { if (!R.on) $('#lvS').textContent = 'جاهز لسماعك'; }).catch(() => {}); }, 1500); }
     };
-    $('#engS').value = (() => { const v = LS.get('q_eng', ''); return (v === 'tarteel' || v === 'chrome' || v === 'tilawa') && LS.get('q_eng_v', 0) === 2 ? v : (TL ? 'tilawa' : 'chrome'); })();
+    $('#engS').value = (() => { const v = LS.get('q_eng', ''); return (v === 'tarteel' || v === 'chrome' || v === 'tilawa' || v === 'tilawa2') && LS.get('q_eng_v', 0) === 2 ? v : (TL ? 'tilawa' : 'chrome'); })();
     LS.set('q_eng_v', 2);
     if (!TL) $('#engS').querySelector('[value=tilawa]').disabled = true;
     if (!T) $('#engS').querySelector('[value=tarteel]').disabled = true;
     if (!W) $('#engS').querySelector('[value=chrome]').disabled = true;
-    $('#engS').addEventListener('change', () => { if (R.on){ toast('أوقف التسميع أولاً'); return; } pickEngine(); });
+    $('#engS').addEventListener('change', () => { if (R.on){ toast('أوقف التسميع أولاً'); return; } const was = LS.get('q_eng', ''); pickEngine(); if ((was === 'tilawa2') !== ($('#engS').value === 'tilawa2') && (was === 'tilawa' || was === 'tilawa2')) location.reload(); });
     pickEngine();
     if (dict) say('', 'اختر السورة والآيات ثم اضغط «ابدأ التسميع» واقرأ من حفظك.');
     else say('', 'هذا المتصفح لا يدعم الاستماع المباشر. اضغط «ابدأ التسميع» واستخدم زر الميكروفون في لوحة المفاتيح.');
