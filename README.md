@@ -7,3 +7,5 @@
 - الكلمة الصحيحة بصوت القارئ من quran.com وeveryayah.com.
 
 الرابط: https://zaazzaazzaazss99-prog.github.io/rajie-hifzak/
+
+- النص المرجعي لمحرك «تلاوة» ٣: مشروع تنزيل (Tanzil Project) — https://tanzil.net — بترخيص CC BY 3.0. ومحرك تلاوة ٣ مضمَّن في `tilawa3.js` (MIT) مع onnxruntime-web (MIT).
