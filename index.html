@@ -627,7 +627,7 @@ function apply(ev){
       if (alertMode()){                               // ينبّه فوراً ويشير لمكان الخطأ دون أن يكشف الكلمة
         e.el.classList.add('warnw'); e.el.classList.remove('flash'); void e.el.offsetWidth; e.el.classList.add('flash');
         const r = e.el.getBoundingClientRect(); if (r.top < 120 || r.bottom > innerHeight - 100) e.el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        bad = (x.t === 'ayah' ? `نقصتك آية — الآية ${ar(ayahOf(x.i))}` : (x.t === 'many' ? 'نقصتك كلمات' : x.t === 'skip' ? 'نقصت كلمة' : 'خطأ في كلمة') + ` في الآية ${ar(ayahOf(x.i))}`) + ' — مكانها مؤشَّر بالأحمر. ارجع وصحّحها أو قل «رُدّ»';
+        bad = (x.t === 'ayah' ? `نقصتك آية — الآية ${ar(ayahOf(x.i))}` : (KIND[x.t] || 'أخطأت في كلمة') + ` في الآية ${ar(ayahOf(x.i))}`) + ' — مكانها مؤشَّر بالأحمر. ارجع وصحّحها أو قل «رُدّ»';
         vo = [x.t === 'skip' ? pick('missed') : clipSrc(5)];
         holdAt(x.i);
       }
@@ -638,7 +638,7 @@ function apply(ev){
     holdAt(x.i);
     if (x.t === 'ayah'){ bad = `نقصتك الآية ${ar(v)} — اسمعها ثم أعدها`; vo = [clipSrc(5), ayahUrl(v)]; }
     else if (x.t === 'skip' || x.t === 'many'){ bad = `سقطت ${x.t === 'many' ? 'كلمات من' : 'كلمة:'} ${q(e.w)}`; if (!vo || vo.length < 2) vo = [x.t === 'many' ? clipSrc(5) : pick('missed'), recite(e.k, x.t === 'many' ? 3 : 2)]; }
-    else { bad = x.h ? `قلتَ «${esc(x.h)}» والصواب ${q(e.w)}` : `أخطأت في ${q(e.w)}`; vo = [pick('wrong'), recite(e.k, 2)]; }
+    else { bad = x.h ? `قلتَ «${esc(x.h)}» والصواب ${q(e.w)}` : `${KIND[x.t] || 'أخطأت في كلمة'}: الصواب ${q(e.w)}`; vo = [pick('wrong'), recite(e.k, 2)]; }
     if (R.ayErr[v] >= 2 && !R.rep[v]) again = v;
   });
   if (again && !askMode()){
@@ -658,6 +658,7 @@ function apply(ev){
 const PG = JSON.parse(document.getElementById('pg').textContent);
 const pageOf = i => PG[surah - 1][ayahOf(i) - 1];
 /* لا يتجاوز الخطأ: يقف الشيخ عند أول خطأ حتى تعيده صحيحاً */
+const KIND = { wrong: 'أخطأت في كلمة', letter: 'أخطأت في حرف', haraka: 'أخطأت في الحركة', skip: 'نقصت كلمة', many: 'نقصتك كلمات' };
 function holdAt(i){
   if (!dict || !dict.isTilawa || $('#modeS').value === 'ask') return;
   if (R.hold != null && R.hold <= i) return;
@@ -975,7 +976,7 @@ function tilawaEngine(){
       if (R.pos > x.i + 1 && now - x.at > 350){
         sus.delete(id); pending.delete(id);
         R.flagged = R.flagged || {}; R.flagged[x.i] = 1; flaggedId.set(id, x.i); passed.delete(x.i);
-        apply([{ t: x.t, i: x.i }]);
+        apply([{ t: refine(x.t, x.i), i: x.i }]);
       }
     }
   }
@@ -992,7 +993,30 @@ function tilawaEngine(){
     return T;
   }
   // نقص مقطع يبدأ من أول الآية = نقص آية، لا كلمة
-  const kindOf = (e, i) => e.errorClass === 'wrong_word' ? 'wrong' : e.errorClass === 'skipped_passage' ? (E[i].k.endsWith(':1') ? 'ayah' : 'many') : 'skip';
+  // نوع الخطأ كما يسمّيه الشيخ: حرف، حركة، كلمة، كلمات، آية
+  const cons = ph => String(ph || '').replace(/[a-z|]/g, '');          // الحروف فقط من سلسلة الأصوات
+  const lev = (a, b) => { const d = Array.from({ length: b.length + 1 }, (_, j) => j); for (let x = 1; x <= a.length; x++){ let pr = d[0]; d[0] = x; for (let y = 1; y <= b.length; y++){ const t = d[y]; d[y] = Math.min(d[y] + 1, d[y - 1] + 1, pr + (a[x - 1] === b[y - 1] ? 0 : 1)); pr = t; } } return d[b.length]; };
+  const ayEnd = i => { const v = ayahOf(i); let k = i; while (E[k + 1] && ayahOf(k + 1) === v) k++; return k; };
+  const ayStart = i => { const v = ayahOf(i); let k = i; while (k > 0 && ayahOf(k - 1) === v) k--; return k; };
+  function refine(t, i){
+    if (t === 'wrong' || t === 'letter' || t === 'haraka') return t;
+    const s0 = ayStart(i), e0 = ayEnd(i);
+    let unread = true; for (let k = i; k <= e0; k++) if (E[k].el.classList.contains('ok')) { unread = false; break; }
+    if ((R.heard || 0) > e0 && unread){ if (i === s0) return 'ayah'; if (e0 > i) return 'many'; }
+    return t;
+  }
+  const kindOf = (e, i) => {
+    if (/^consonant_/.test(e.errorClass)) return 'letter';
+    if (e.errorClass === 'wrong_word'){
+      const a = cons(e.expected), b = cons(e.observed);
+      if (a && b){ if (a === b) return 'haraka'; if (lev(a, b) <= 1 && a.length >= 2) return 'letter'; }
+      return 'wrong';
+    }
+    return refine(e.errorClass === 'skipped_passage' ? 'many' : 'skip', i);
+  };
+  // «رُدّ» يسمعها المحرك كلمة زائدة أو خاطئة: نأخذها أمراً (يعمل على الآيفون أيضاً)
+  const cmdIds = new Set();
+  const isReply = e => { const c = cons(e.observed); return /^(رد|ردد)(ه|علي|عليي)?$/.test(c); };
   const idxOf = w => { if (!w || w.surah !== surah) return -1; const k = w.ayah + ':' + tlWord(w.surah, w.ayah, w.word); return E.findIndex(e => e.k === k); };
   function onEvent(e){
     if (!R.on) return;
@@ -1000,7 +1024,7 @@ function tilawaEngine(){
       const o = e.observed && e.observed[0];
       if (!o || (e.state !== 'locked' && e.state !== 'acquiring')) return;
       const i = idxOf(o.word); if (i < 0) return;
-      R.started = true; R.lastOk = Date.now();
+      R.started = true; R.lastOk = Date.now(); R.heard = i;
       const now = Date.now();
       if (R.hold != null){
         const b = R.hold;
@@ -1020,7 +1044,8 @@ function tilawaEngine(){
         return;
       }
       if (i >= R.pos){
-        for (let j = Math.max(0, R.pos - 1); j < i; j++) if (!passed.has(j) && !E[j].el.classList.contains('ok')) passed.set(j, now);
+        const jump = i - R.pos >= 2;                                   // قفز كلمات: نمهل المحرك ليحكم قبل إظهارها
+        for (let j = Math.max(0, R.pos - 1); j < i; j++) if (!passed.has(j) && !E[j].el.classList.contains('ok')) passed.set(j, jump && j >= R.pos ? now + 2500 : now);
         R.pos = i + 1; setCur();
         if (i >= E.length - 1) setTimeout(() => { if (R.on) { passed.set(i, 0); revealTick(true); } }, 900);
       }
@@ -1030,6 +1055,12 @@ function tilawaEngine(){
     }
     if (e.type === 'checker'){
       const i = idxOf(e.location);
+      if (cmdIds.has(e.id)) return;
+      if ((e.state === 'suspected' || e.state === 'confirmed') && (e.errorClass === 'added_word' || e.errorClass === 'wrong_word') && isReply(e) && !(E[i] && E[i].n === 'رد')){
+        cmdIds.add(e.id); pending.delete(e.id); sus.delete(e.id);
+        if (Date.now() - (R.lastCmd || 0) > 2500) reply();
+        return;
+      }
       if (e.state === 'resolved' || e.state === 'uncertain'){
         pending.delete(e.id); sus.delete(e.id); badIds.delete(e.id);
         if (e.state === 'resolved' && flaggedId.has(e.id)){          // صحّح بنفسه بعد التنبيه
