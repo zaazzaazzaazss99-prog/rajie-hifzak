@@ -167,7 +167,7 @@ body.focus .bar .f,body.focus .bar .modes{opacity:.45;pointer-events:none}
           <label>التلقين بعد <select id="hintS"><option value="0">بدون</option><option value="5">٥ ثوانٍ</option><option value="8" selected>٨ ثوانٍ</option><option value="12">١٢ ثانية</option></select></label>
         </div>
         <div class="msg" id="msg">اختر السورة والآيات ثم اضغط «ابدأ التسميع» واقرأ من حفظك.</div>
-        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:6px"><button id="logB" type="button" style="background:none;border:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:0">نسخ سجل الجلسة</button><span>الإصدار: ٢٧ ديسمبر — ٤</span></div>
+        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:6px"><button id="logB" type="button" style="background:none;border:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:0">نسخ سجل الجلسة</button><span>الإصدار: ٢٧ ديسمبر — ٥</span></div>
         <div style="font-size:11px;color:var(--mute);margin-top:4px">السماع بمحرك «تلاوة» مفتوح المصدر (tilawa.dev، النموذج بترخيص CC BY 4.0) · النص المرجعي: <a href="https://tanzil.net" target="_blank" rel="noopener" style="color:inherit">tanzil.net</a></div>
         <div class="heard" id="heard"></div>
         <div class="kb" id="kb" hidden>
@@ -673,7 +673,7 @@ function nag(kind){
   say('bad', kind === 'still' ? 'لا، ما زالت خطأ. أعدها أو قل «رُدّ»' : `قف! ارجع — عندك خطأ في الآية ${ar(ayahOf(R.hold))}، لا تتجاوزه`);
   speak([clipSrc(5)]); try { navigator.vibrate && navigator.vibrate(200); } catch(_) {}
 }
-const APPV = '٢٧ ديسمبر — ٤';
+const APPV = '٢٧ ديسمبر — ٥';
 const askMode = () => $('#modeS').value !== 'now';       // التصحيح ينتظر «رُدّ»
 const alertMode = () => $('#modeS').value === 'alert';  // لكن التنبيه فوري
 $('#modeS').value = LS.get('q_mode_v', 0) === 2 ? LS.get('q_mode', 'alert') : 'alert';
@@ -1061,6 +1061,7 @@ function tilawaEngine(){
     } catch(_) {}
     if (!R.on) return;
     if (e.type === 'position'){
+      lastPos = Date.now();
       const o = e.observed && e.observed[0];
       if (!o || (e.state !== 'locked' && e.state !== 'acquiring')) return;
       const i = idxOf(o.word); if (i < 0) return;
@@ -1135,6 +1136,23 @@ function tilawaEngine(){
       }
     }
   }
+  /* واقف عند خطأ: كلمة قصيرة ليست قراءة (مثل «رُدّ») = طلب الرد. يعمل على كل الأجهزة بلا خدمة كلام إضافية */
+  let seg = null, segT = null, lastPos = 0;
+  function shortWord(r, busy){
+    const now = Date.now();
+    if (busy || R.hold == null || R.holdBack){ seg = null; return; }
+    if (r > 0.03){ if (!seg) seg = { a: now, b: now }; else seg.b = now; return; }
+    if (seg && now - seg.b > 450){
+      const d = seg.b - seg.a + 90, a0 = seg.a; seg = null;
+      if (d >= 120 && d <= 1300){
+        clearTimeout(segT);
+        segT = setTimeout(() => {                    // لم يتابع القراءة بعدها = كان يطلب الرد
+          if (R.hold == null || R.holdBack || lastPos > a0 || !R.on || Date.now() - (R.lastCmd || 0) < 2500) return;
+          logE('short word → reply'); R.lastCmd = Date.now(); reply();
+        }, 900);
+      }
+    }
+  }
   function capture(x){
     if (!sess || st !== 'listening') return;
     let e = 0; for (let k = 0; k < x.length; k++) e += x[k] * x[k];
@@ -1142,6 +1160,7 @@ function tilawaEngine(){
     if (r > 0.02) R.lastSpeech = Date.now();
     // والشيخ يتكلم نرسل صمتاً حتى لا يُحسب صوته قراءة
     const busy = window.__busy && window.__busy();
+    shortWord(r, busy);
     sess.pushAudio(busy ? new Float32Array(x.length) : new Float32Array(x), ctx.sampleRate).catch(() => {});
   }
   async function mic(){
