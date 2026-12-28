@@ -167,7 +167,7 @@ body.focus .bar .f,body.focus .bar .modes{opacity:.45;pointer-events:none}
           <label>التلقين بعد <select id="hintS"><option value="0">بدون</option><option value="5">٥ ثوانٍ</option><option value="8" selected>٨ ثوانٍ</option><option value="12">١٢ ثانية</option></select></label>
         </div>
         <div class="msg" id="msg">اختر السورة والآيات ثم اضغط «ابدأ التسميع» واقرأ من حفظك.</div>
-        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:6px"><button id="logB" type="button" style="background:none;border:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:0">نسخ سجل الجلسة</button><span>الإصدار: ٢٨ ديسمبر — ١٠</span></div>
+        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:6px"><button id="logB" type="button" style="background:none;border:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:0">نسخ سجل الجلسة</button><span>الإصدار: ٢٨ ديسمبر — ١١</span></div>
         <div style="font-size:11px;color:var(--mute);margin-top:4px">السماع بمحرك «تلاوة» مفتوح المصدر (tilawa.dev، النموذج بترخيص CC BY 4.0) · النص المرجعي: <a href="https://tanzil.net" target="_blank" rel="noopener" style="color:inherit">tanzil.net</a></div>
         <div class="heard" id="heard"></div>
         <div class="kb" id="kb" hidden>
@@ -685,7 +685,7 @@ function nag(kind){
   say('bad', kind === 'still' ? 'لا، ما زالت خطأ. أعدها أو قل «رُدّ»' : `قف! ارجع — عندك خطأ في الآية ${ar(ayahOf(R.hold))}، لا تتجاوزه`);
   speak([pick(kind === 'still' ? 'still' : 'stop')]); try { navigator.vibrate && navigator.vibrate(200); } catch(_) {}
 }
-const APPV = '٢٨ ديسمبر — ١٠';
+const APPV = '٢٨ ديسمبر — ١١';
 const askMode = () => $('#modeS').value !== 'now';       // التصحيح ينتظر «رُدّ»
 const alertMode = () => $('#modeS').value === 'alert';  // لكن التنبيه فوري
 $('#modeS').value = LS.get('q_mode_v', 0) === 2 ? LS.get('q_mode', 'alert') : 'alert';
@@ -1044,20 +1044,25 @@ function tilawaEngine(){
   const ayEnd = i => { const v = ayahOf(i); let k = i; while (E[k + 1] && ayahOf(k + 1) === v) k++; return k; };
   const ayStart = i => { const v = ayahOf(i); let k = i; while (k > 0 && ayahOf(k - 1) === v) k--; return k; };
   function refine(t, i){
-    if (t === 'wrong' || t === 'letter' || t === 'haraka' || t === 'shadda') return t;
     const s0 = ayStart(i), e0 = ayEnd(i);
     let unread = true; for (let k = i; k <= e0; k++) if (E[k].el.classList.contains('ok')) { unread = false; break; }
+    // آية لم تُقرأ وقد تجاوزها: نقص آية مهما سمّاه المحرك (قد يسمّيه شدّة أو حركة لأن المحاذاة اختلطت عليه)
     if ((R.heard || 0) > e0 && unread){ if (i === s0) return 'ayah'; if (e0 > i) return 'many'; }
+    if (t === 'wrong' || t === 'letter' || t === 'haraka' || t === 'shadda'){
+      // حكم نطق على كلمة جاءت بعد قفزة في القراءة = الحقيقة أنها ناقصة
+      if (unread && (R.heard || 0) >= i + 2 && R.jumpAt && R.jumpAt.to > i && R.jumpAt.from <= i) return i === s0 ? 'ayah' : 'skip';
+      return t;
+    }
     return t;
   }
   const kindOf = (e, i) => {
-    if (/^consonant_/.test(e.errorClass)) return 'letter';
-    if (/^(short_vowel|long_vowel|vowel_length)$/.test(e.errorClass)) return 'haraka';
-    if (e.errorClass === 'missing_shadda') return 'shadda';
+    if (/^consonant_/.test(e.errorClass)) return refine('letter', i);
+    if (/^(short_vowel|long_vowel|vowel_length)$/.test(e.errorClass)) return refine('haraka', i);
+    if (e.errorClass === 'missing_shadda') return refine('shadda', i);
     if (e.errorClass === 'wrong_word'){
       const a = cons(e.expected), b = cons(e.observed);
-      if (a && b){ if (a === b) return 'haraka'; if (lev(a, b) <= 1 && a.length >= 2) return 'letter'; }
-      return 'wrong';
+      if (a && b){ if (a === b) return refine('haraka', i); if (lev(a, b) <= 1 && a.length >= 2) return refine('letter', i); }
+      return refine('wrong', i);
     }
     return refine(e.errorClass === 'skipped_passage' ? 'many' : 'skip', i);
   };
@@ -1097,7 +1102,8 @@ function tilawaEngine(){
         return;
       }
       if (i >= R.pos){
-        const jump = i - R.pos >= 2;                                   // قفز كلمات: نمهل المحرك ليحكم قبل إظهارها
+        const jump = i - R.pos >= 2;
+        if (jump) R.jumpAt = { from: R.pos, to: i, at: now };                                   // قفز كلمات: نمهل المحرك ليحكم قبل إظهارها
         for (let j = Math.max(0, R.pos - 1); j < i; j++) if (!passed.has(j) && !E[j].el.classList.contains('ok')) passed.set(j, jump && j >= R.pos ? now + 2500 : now);
         R.pos = i + 1; setCur();
         if (i >= E.length - 1) setTimeout(() => { if (R.on) { passed.set(i, 0); revealTick(true); } }, 900);
@@ -1147,7 +1153,9 @@ function tilawaEngine(){
         pending.delete(e.id); sus.delete(e.id);
         if (R.flagged && R.flagged[i]) return;
         R.flagged = R.flagged || {}; R.flagged[i] = 1; flaggedId.set(e.id, i); passed.delete(i);
-        apply([{ t: kindOf(e, i), i }]);
+        // حكم نطق (حرف/حركة/شدّة): ننتظر لحظة لنعرف هل هو في الحقيقة نقص كلمة أو آية
+        if (/^(consonant_|short_vowel|long_vowel|vowel_length|missing_shadda)/.test(e.errorClass)) setTimeout(() => { if (R.on && R.flagged && R.flagged[i] && flaggedId.get(e.id) === i) apply([{ t: kindOf(e, i), i }]); }, 800);
+        else apply([{ t: kindOf(e, i), i }]);
       }
     }
   }
