@@ -167,7 +167,7 @@ body.focus .bar .f,body.focus .bar .modes{opacity:.45;pointer-events:none}
           <label>التلقين بعد <select id="hintS"><option value="0">بدون</option><option value="5">٥ ثوانٍ</option><option value="8" selected>٨ ثوانٍ</option><option value="12">١٢ ثانية</option></select></label>
         </div>
         <div class="msg" id="msg">اختر السورة والآيات ثم اضغط «ابدأ التسميع» واقرأ من حفظك.</div>
-        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:6px"><button id="logB" type="button" style="background:none;border:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:0">نسخ سجل الجلسة</button><span>الإصدار: ٢٨ ديسمبر — ٦</span></div>
+        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:6px"><button id="logB" type="button" style="background:none;border:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:0">نسخ سجل الجلسة</button><span>الإصدار: ٢٨ ديسمبر — ٧</span></div>
         <div style="font-size:11px;color:var(--mute);margin-top:4px">السماع بمحرك «تلاوة» مفتوح المصدر (tilawa.dev، النموذج بترخيص CC BY 4.0) · النص المرجعي: <a href="https://tanzil.net" target="_blank" rel="noopener" style="color:inherit">tanzil.net</a></div>
         <div class="heard" id="heard"></div>
         <div class="kb" id="kb" hidden>
@@ -531,19 +531,19 @@ function recite(k, n){
 }
 const wordAudio = k => recite(k, 1);
 const vAudio = new Audio();
-let vq = [], vPlaying = false, muteUntil = 0;
+let vq = [], vPlaying = false, muteUntil = 0, vQuran = false, quietUntil = 0, curEnd = null;
 const voiceOn = () => $('#voiceOn').checked;
 const muted = () => vPlaying || Date.now() < muteUntil;
-window.__busy = muted;
+window.__busy = () => vQuran || Date.now() < quietUntil;   // نكتم الميكروفون عن المحرك أثناء تلاوة القارئ فقط
 function playOne(item){
   return new Promise(res => {
     const srcs = Array.isArray(item) ? item : [item]; let i = 0, done = false, t = null;
-    const end = () => { if (done) return; done = true; clearTimeout(t); vAudio.onended = vAudio.onerror = vAudio.ontimeupdate = vAudio.onpause = null; res(); };
+    const end = () => { if (done) return; done = true; curEnd = null; if (vQuran){ vQuran = false; quietUntil = Date.now() + 500; } clearTimeout(t); vAudio.onended = vAudio.onerror = vAudio.ontimeupdate = vAudio.onpause = null; res(); };
     let stopAt = 0;
-    const next = () => { if (done) return; if (i >= srcs.length) return end(); const u = srcs[i++]; const m = /#t=([\d.]+),([\d.]+)$/.exec(u); stopAt = m ? +m[2] : 0; vAudio.src = u; vAudio.play().catch(next); };
+    const next = () => { if (done) return; if (i >= srcs.length) return end(); const u = srcs[i++]; const m = /#t=([\d.]+),([\d.]+)$/.exec(u); stopAt = m ? +m[2] : 0; vQuran = !String(u).startsWith('data:'); vAudio.src = u; vAudio.play().catch(next); };
     vAudio.ontimeupdate = () => { if (stopAt && vAudio.currentTime >= stopAt){ vAudio.pause(); end(); } };
     vAudio.onpause = () => { if (stopAt && vAudio.currentTime >= stopAt - 0.3) end(); };
-    vAudio.onended = end; vAudio.onerror = next; t = setTimeout(end, 45000); next();
+    vAudio.onended = end; vAudio.onerror = next; t = setTimeout(end, 45000); curEnd = end; next();
   });
 }
 async function speak(items){
@@ -589,7 +589,9 @@ function sessionUI(on){
   $('#replyB').hidden = !(on && askMode());
   if (on){ liveState('listen'); meterStart(); } else { liveState('idle'); meterStop(); }
 }
-function stopVoice(){ vq = []; try { vAudio.pause(); } catch(_) {} vPlaying = false; }
+function stopVoice(){ vq = []; try { vAudio.pause(); } catch(_) {} if (curEnd) curEnd(); vPlaying = false; }
+/* قاطعتَ الشيخ بالقراءة: يسكت ويسمعك، كما يفعل الشيخ */
+function bargeIn(){ if (vPlaying && !vQuran){ vq = []; try { vAudio.pause(); } catch(_) {} if (curEnd) curEnd(); logE('barge-in'); } }
 const ayahOf = i => +E[i].k.split(':')[0];
 
 /* شاشة العبارات: تشغيل وإعادة تسجيل ورفع ملف */
@@ -686,7 +688,7 @@ function nag(kind){
   say('bad', kind === 'still' ? 'لا، ما زالت خطأ. أعدها أو قل «رُدّ»' : `قف! ارجع — عندك خطأ في الآية ${ar(ayahOf(R.hold))}، لا تتجاوزه`);
   speak([pick(kind === 'still' ? 'still' : 'stop')]); try { navigator.vibrate && navigator.vibrate(200); } catch(_) {}
 }
-const APPV = '٢٨ ديسمبر — ٦';
+const APPV = '٢٨ ديسمبر — ٧';
 const askMode = () => $('#modeS').value !== 'now';       // التصحيح ينتظر «رُدّ»
 const alertMode = () => $('#modeS').value === 'alert';  // لكن التنبيه فوري
 $('#modeS').value = LS.get('q_mode_v', 0) === 2 ? LS.get('q_mode', 'alert') : 'alert';
@@ -705,7 +707,7 @@ $('#rcS').addEventListener('change', () => { LS.set('q_rc', $('#rcS').value); se
 function reply(){
   if (!R.on) return;
   R.lastCmd = Date.now();
-  const pend = (R.pend || []).splice(0).concat(dict && dict.takePending ? dict.takePending() : []);
+  const pend = (R.pend || []).splice(0).concat(dict && dict.takePending ? dict.takePending() : []).filter((x, k, A) => A.findIndex(y => y.i === x.i) === k);
   if (pend.length){
     const vo = []; let msg = [];
     pend.forEach(x => {
@@ -976,7 +978,7 @@ function tilawaEngine(){
   const emit = (k, v) => H[k].forEach(fn => { try { fn(v); } catch(_) {} });
   let st = 'idle', T = null, loading = null, sess = null, stream = null, src = null, proc = null, ctx = null;
   let level = 0, draining = false, pending = new Map(), cmdSide = null, sus = new Map();
-  let passed = new Map(), revealT = null, flaggedId = new Map(), badIds = new Set();
+  let passed = new Map(), revealT = null, flaggedId = new Map(), badIds = new Set(), firstSeen = new Map();
   // أعادها صحيحة: يكمل الشيخ من بعدها
   function unhold(b, upto, record){
     R.hold = null; R.holdBack = false; R.holdPass = 0; R.lastHeard = 0;
@@ -1007,7 +1009,7 @@ function tilawaEngine(){
     const now = Date.now();
     for (const [id, x] of sus){
       if ((R.flagged && R.flagged[x.i]) || (R.hold != null && x.i > R.hold)){ sus.delete(id); continue; }
-      if (R.pos > x.i + 1 && now - x.at > 350){
+      if (TLV === 3 ? x.due : (R.pos > x.i + 3 && now - x.at > 1500)){
         sus.delete(id); pending.delete(id);
         R.flagged = R.flagged || {}; R.flagged[x.i] = 1; flaggedId.set(id, x.i); passed.delete(x.i);
         apply([{ t: refine(x.t, x.i), i: x.i }]);
@@ -1075,6 +1077,7 @@ function tilawaEngine(){
     if (!R.on) return;
     if (e.type === 'position'){
       lastPos = Date.now();
+      if (e.state === 'locked') bargeIn();
       const o = e.observed && e.observed[0];
       if (!o || (e.state !== 'locked' && e.state !== 'acquiring')) return;
       const i = idxOf(o.word); if (i < 0) return;
@@ -1082,7 +1085,7 @@ function tilawaEngine(){
       const now = Date.now();
       if (R.hold != null){
         const b = R.hold;
-        if (i <= b){ if (!R.holdBack){ R.holdBack = true; badIds.clear(); } R.holdPass = 0; R.pos = Math.min(i + 1, b); setCur(); return; }
+        if (i <= b){ if (!R.holdBack){ R.holdBack = true; R.holdBackAt = Date.now(); badIds.clear(); logE('went back to ' + E[i].k); } R.holdPass = 0; R.pos = Math.min(i + 1, b); setCur(); return; }
         if (R.holdBack){
           if (!R.holdPass){
             const t0 = R.holdPass = now;
@@ -1109,6 +1112,7 @@ function tilawaEngine(){
     }
     if (e.type === 'checker'){
       const i = idxOf(e.location);
+      if (!firstSeen.has(e.id)) firstSeen.set(e.id, Date.now());
       if (cmdIds.has(e.id)) return;
       if ((e.state === 'suspected' || e.state === 'confirmed') && (e.errorClass === 'added_word' || e.errorClass === 'wrong_word') && isReply(e) && !(E[i] && E[i].n === 'رد')){
         cmdIds.add(e.id); pending.delete(e.id); sus.delete(e.id);
@@ -1132,13 +1136,14 @@ function tilawaEngine(){
       }
       if (i < 0 || e.errorClass === 'added_word') return;              // الكلمة الزائدة قد تكون «رُدّ» نفسها
       if (R.hold != null){                                             // واقف عند خطأ: ما بعده لا يُحسب
-        if (i === R.hold && R.holdBack){ badIds.add(e.id); if (e.state === 'confirmed'){ R.holdBack = false; R.holdPass = 0; nag('still'); } }
+        if (i === R.hold && R.holdBack && !flaggedId.has(e.id) && firstSeen.get(e.id) >= (R.holdBackAt || 0)){ badIds.add(e.id); if (e.state === 'confirmed'){ R.holdBack = false; R.holdPass = 0; nag('still'); } }
         return;
       }
       if (e.state === 'suspected'){
-        const x = { t: kindOf(e, i), i, at: Date.now() };
-        if (!sus.has(e.id)) sus.set(e.id, x);
+        const x = { t: kindOf(e, i), i, at: Date.now(), due: !!e.due };
+        if (!sus.has(e.id)) sus.set(e.id, x); else if (e.due) sus.get(e.id).due = true;
         if (askMode()) pending.set(e.id, x);
+        if (e.due) promote();
         return;
       }
       if (e.state === 'confirmed'){
@@ -1173,7 +1178,7 @@ function tilawaEngine(){
     if (r > 0.02) R.lastSpeech = Date.now();
     // والشيخ يتكلم نرسل صمتاً حتى لا يُحسب صوته قراءة
     const busy = window.__busy && window.__busy();
-    shortWord(r, busy);
+    shortWord(r, muted());
     sess.pushAudio(busy ? new Float32Array(x.length) : new Float32Array(x), ctx.sampleRate).catch(() => {});
   }
   async function mic(){
