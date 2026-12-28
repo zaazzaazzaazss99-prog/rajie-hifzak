@@ -167,7 +167,7 @@ body.focus .bar .f,body.focus .bar .modes{opacity:.45;pointer-events:none}
           <label>التلقين بعد <select id="hintS"><option value="0">بدون</option><option value="5">٥ ثوانٍ</option><option value="8" selected>٨ ثوانٍ</option><option value="12">١٢ ثانية</option></select></label>
         </div>
         <div class="msg" id="msg">اختر السورة والآيات ثم اضغط «ابدأ التسميع» واقرأ من حفظك.</div>
-        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:6px"><button id="logB" type="button" style="background:none;border:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:0">نسخ سجل الجلسة</button><span>الإصدار: ٢٨ ديسمبر — ١٣</span></div>
+        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:6px"><button id="logB" type="button" style="background:none;border:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:0">نسخ سجل الجلسة</button><span>الإصدار: ٢٨ ديسمبر — ١٤</span></div>
         <div style="font-size:11px;color:var(--mute);margin-top:4px">السماع بمحرك «تلاوة» مفتوح المصدر (tilawa.dev، النموذج بترخيص CC BY 4.0) · النص المرجعي: <a href="https://tanzil.net" target="_blank" rel="noopener" style="color:inherit">tanzil.net</a></div>
         <div class="heard" id="heard"></div>
         <div class="kb" id="kb" hidden>
@@ -685,7 +685,7 @@ function nag(kind){
   say('bad', kind === 'still' ? 'لا، ما زالت خطأ. أعدها أو قل «رُدّ»' : `قف! ارجع — عندك خطأ في الآية ${ar(ayahOf(R.hold))}، لا تتجاوزه`);
   speak([pick(kind === 'still' ? 'still' : 'stop')]); try { navigator.vibrate && navigator.vibrate(200); } catch(_) {}
 }
-const APPV = '٢٨ ديسمبر — ١٣';
+const APPV = '٢٨ ديسمبر — ١٤';
 const askMode = () => $('#modeS').value !== 'now';       // التصحيح ينتظر «رُدّ»
 const alertMode = () => $('#modeS').value === 'alert';  // لكن التنبيه فوري
 $('#modeS').value = LS.get('q_mode_v', 0) === 2 ? LS.get('q_mode', 'alert') : 'alert';
@@ -708,6 +708,8 @@ function reply(ev){
   if (now - (R.lastReply || 0) < (byHand ? 1500 : 7000)) return;
   if (!byHand && R.replying) return;
   R.lastReply = now; R.lastCmd = now; R.replying = true;
+  // بعد الرد: تكمل من الكلمة نفسها، فلا يطالبك بالرجوع لما قبلها
+  if (R.hold != null){ R.holdBack = true; R.holdBackAt = now + 500; R.holdPass = 0; R.backSeen = now; }
   setTimeout(() => { const w = () => { if (vPlaying) setTimeout(w, 300); else R.replying = false; }; w(); }, 400);
   const pend = (R.pend || []).splice(0).concat(dict && dict.takePending ? dict.takePending() : []).filter((x, k, A) => A.findIndex(y => y.i === x.i) === k);
   if (pend.length){
@@ -1099,7 +1101,7 @@ function tilawaEngine(){
               if (R.hold !== b || R.holdPass !== t0 || !R.on) return;
               if (badIds.size){ R.holdBack = false; R.holdPass = 0; nag('still'); return; }
               unhold(b, R.lastHeard || i, true);
-            }, 1100);
+            }, 1600);
           }
           R.lastHeard = i; return;
         }
@@ -1144,7 +1146,7 @@ function tilawaEngine(){
       }
       if (i < 0 || e.errorClass === 'added_word') return;              // الكلمة الزائدة قد تكون «رُدّ» نفسها
       if (R.hold != null){                                             // واقف عند خطأ: ما بعده لا يُحسب
-        if (i === R.hold && R.holdBack && !flaggedId.has(e.id) && firstSeen.get(e.id) >= (R.holdBackAt || 0)){ badIds.add(e.id); if (e.state === 'confirmed'){ R.holdBack = false; R.holdPass = 0; nag('still'); } }
+        if (i === R.hold && R.holdBack && !flaggedId.has(e.id) && firstSeen.get(e.id) >= (R.holdBackAt || 0) && e.state === 'confirmed'){ badIds.add(e.id); R.holdBack = false; R.holdPass = 0; nag('still'); }   // المشكوك فيه لا يُحسب
         return;
       }
       if (e.state === 'suspected'){
