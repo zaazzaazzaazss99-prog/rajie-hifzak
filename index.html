@@ -167,7 +167,7 @@ body.focus .bar .f,body.focus .bar .modes{opacity:.45;pointer-events:none}
           <label>التلقين بعد <select id="hintS"><option value="0">بدون</option><option value="5">٥ ثوانٍ</option><option value="8" selected>٨ ثوانٍ</option><option value="12">١٢ ثانية</option></select></label>
         </div>
         <div class="msg" id="msg">اختر السورة والآيات ثم اضغط «ابدأ التسميع» واقرأ من حفظك.</div>
-        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:6px"><button id="logB" type="button" style="background:none;border:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:0">نسخ سجل الجلسة</button><span>الإصدار: ٢٩ ديسمبر — ١٦</span></div>
+        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:6px"><button id="logB" type="button" style="background:none;border:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:0">نسخ سجل الجلسة</button><span>الإصدار: ٢٩ ديسمبر — ١٧</span></div>
         <div style="font-size:11px;color:var(--mute);margin-top:4px">السماع بمحرك «تلاوة» مفتوح المصدر (tilawa.dev، النموذج بترخيص CC BY 4.0) · النص المرجعي: <a href="https://tanzil.net" target="_blank" rel="noopener" style="color:inherit">tanzil.net</a></div>
         <div class="heard" id="heard"></div>
         <div class="kb" id="kb" hidden>
@@ -646,6 +646,7 @@ function apply(ev){
     }
     if (askMode()){                                   // لا يصحّح حتى تطلب
       if (R.hold != null && x.i >= R.hold) return;    // واقف عند خطأ: لا تنبيه جديد على ما بعده
+      if (R.hold != null){ R.err++; e.el.classList.add('warnw'); logE('silent error ' + e.k); return; }   // خطأ آخر قبله: يُعلَّم بصمت، تركيز على خطأ واحد
       R.err++; R.pend.push(x); R.lastOk = Date.now();
       if (alertMode()){                               // ينبّه فوراً ويشير لمكان الخطأ دون أن يكشف الكلمة
         e.el.classList.add('warnw'); e.el.classList.remove('flash'); void e.el.offsetWidth; e.el.classList.add('flash');
@@ -672,7 +673,7 @@ function apply(ev){
     vo = [pick('repeat'), ayahUrl(again)];
     bad = `تكرر الخطأ في الآية ${ar(again)}، أعِدها من أولها`;
   }
-  if (vo && bad){ const now = Date.now(); if (now - (R.lastAlertV || 0) < 3000) vo = null; else R.lastAlertV = now; }   // لا يتتابع صوت «انتبه»
+  if (vo && bad){ const now = Date.now(); if (now - (R.lastAlertV || 0) < 3000 || R.replying) vo = null; else R.lastAlertV = now; }   // لا يتتابع صوت «انتبه»
   if (vo) speak(vo);
   if (bad){ R.badAt = Date.now(); say('bad', 'انتبه! ' + bad); if (!voiceOn()){ beep(330, .35, .18); setTimeout(() => beep(260, .4, .18), 180); } try { navigator.vibrate && navigator.vibrate(200); } catch(_) {} R.lastOk = Date.now(); }
   else if (ev.length && !(Date.now() - (R.badAt || 0) < 4000)) say('', askMode() ? 'أسمعك… قل «رُدّ» متى ما أردت أن أرد عليك.' : 'أحسنت، تابع…');
@@ -686,7 +687,7 @@ const KIND = { wrong: 'أخطأت في كلمة', letter: 'أخطأت في حر�
 function holdAt(i){
   if (!dict || !dict.isTilawa || $('#modeS').value === 'ask') return;
   if (R.hold != null && R.hold <= i) return;
-  R.hold = i; R.holdBack = false; R.holdPass = 0; R.nagAt = Date.now(); R.nagN = 0; R.pos = i; R.lastReply = 0;
+  R.hold = i; R.holdBack = false; R.holdPass = 0; R.nagAt = Date.now(); R.nagN = 0; R.pos = i; R.lastReply = 0; R.holdAt = Date.now(); R.autoGuided = false;
   try { R.pre = recite(E[i].k, 2); } catch(_) {}       // نجهّز صوت القارئ من الآن ليكون الرد فورياً
 }
 function nag(kind){
@@ -694,7 +695,7 @@ function nag(kind){
   say('bad', kind === 'still' ? 'لا، ما زالت خطأ. أعدها أو قل «رُدّ»' : `قف! ارجع — عندك خطأ في الآية ${ar(ayahOf(R.hold))}، لا تتجاوزه`);
   speak([pick(kind === 'still' ? 'still' : 'stop')]); try { navigator.vibrate && navigator.vibrate(200); } catch(_) {}
 }
-const APPV = '٢٩ ديسمبر — ١٦';
+const APPV = '٢٩ ديسمبر — ١٧';
 const askMode = () => $('#modeS').value !== 'now';       // التصحيح ينتظر «رُدّ»
 const alertMode = () => $('#modeS').value === 'alert';  // لكن التنبيه فوري
 $('#modeS').value = LS.get('q_mode_v', 0) === 2 ? LS.get('q_mode', 'alert') : 'alert';
@@ -823,6 +824,12 @@ async function refreshSess(){
 }
 setInterval(() => {
   if (!R.on) return;
+  if (R.on && R.hold != null && !R.holdBack && !R.replying && !muted() && !R.autoGuided && dict && dict.isTilawa){
+    const t = Date.now();
+    if (t - (R.holdAt || t) > 7000 && t - (R.lastSpeech || 0) > 5000 && t - Math.max(R.voiceEnd || 0, R.lastReply || 0) > 5000){
+      R.autoGuided = true; logE('silence on error → guide'); reply();      // سكتَّ بعد الخطأ: يسمّعك الصواب كما يفعل الشيخ
+    }
+  }
   const hs = +$('#hintS').value; if (!hs || !R.on) return;
   const now = Date.now();
   if (muted() || !R.ready || $('#modeS').value === 'ask' || R.pos >= E.length || R.hold != null) return;
