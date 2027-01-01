@@ -167,7 +167,7 @@ body.focus .bar .f,body.focus .bar .modes{opacity:.45;pointer-events:none}
           <label>التلقين بعد <select id="hintS"><option value="0">بدون</option><option value="5">٥ ثوانٍ</option><option value="8" selected>٨ ثوانٍ</option><option value="12">١٢ ثانية</option></select></label>
         </div>
         <div class="msg" id="msg">اختر السورة والآيات ثم اضغط «ابدأ التسميع» واقرأ من حفظك.</div>
-        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:6px"><button id="logB" type="button" style="background:none;border:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:0">نسخ سجل الجلسة</button><span>الإصدار: ١ يناير — ١٩</span></div>
+        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:6px"><button id="logB" type="button" style="background:none;border:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:0">نسخ سجل الجلسة</button><span>الإصدار: ١ يناير — ٢٠</span></div>
         <div style="font-size:11px;color:var(--mute);margin-top:4px">السماع بمحرك «تلاوة» مفتوح المصدر (tilawa.dev، النموذج بترخيص CC BY 4.0) · النص المرجعي: <a href="https://tanzil.net" target="_blank" rel="noopener" style="color:inherit">tanzil.net</a></div>
         <div class="heard" id="heard"></div>
         <div class="kb" id="kb" hidden>
@@ -695,7 +695,7 @@ function nag(kind){
   say('bad', kind === 'still' ? 'لا، ما زالت خطأ. أعدها أو قل «رُدّ»' : `قف! ارجع — عندك خطأ في الآية ${ar(ayahOf(R.hold))}، لا تتجاوزه`);
   speak([pick(kind === 'still' ? 'still' : 'stop')]); try { navigator.vibrate && navigator.vibrate(200); } catch(_) {}
 }
-const APPV = '١ يناير — ١٩';
+const APPV = '١ يناير — ٢٠';
 const askMode = () => $('#modeS').value !== 'now';       // التصحيح ينتظر «رُدّ»
 const alertMode = () => $('#modeS').value === 'alert';  // لكن التنبيه فوري
 $('#modeS').value = LS.get('q_mode_v', 0) === 2 ? LS.get('q_mode', 'alert') : 'alert';
@@ -837,15 +837,16 @@ setInterval(() => {
   if (R.stallAt !== R.lastOk){ R.stallAt = R.lastOk; R.stage = 0; document.querySelectorAll('#txt .peekw').forEach(x => x.classList.remove('peekw')); }
   const idle = now - Math.max(R.lastOk, R.voiceEnd || 0), silent = now - (R.lastSpeech || 0);
   if (silent < 1500 || !R.started && idle < hs * 1000) return;
-  if (R.stage === 0 && idle > hs * 350){
+  const brk = E[R.pos] && /:1$/.test(E[R.pos].k) ? 3000 : 0;   // بين الآيتين يتنفّس القارئ: نمهله أكثر
+  if (R.stage === 0 && idle > hs * 650 + brk){
     R.stage = 1; say('warn', 'ها؟ تذكّر…'); if (voiceOn()) speak([pick('huh')]); return;
   }
-  if (R.stage === 1 && idle > hs * 300){
+  if (R.stage === 1 && idle > hs * 500){
     R.stage = 2; const e = E[R.pos];
     const first = (e.w.match(/^[\u0621-\u064A\u0671][\u064B-\u065F\u0670\u06D6-\u06ED\u08F0-\u08FF]*/) || [e.w.charAt(0)])[0];
     e.el.classList.add('peekw'); say('warn', `تذكّر… أول الكلمة: ${q(first)}…`); if (voiceOn()) speak([pick('focus')]); return;
   }
-  if (R.stage === 2 && idle > hs * 350){
+  if (R.stage === 2 && idle > hs * 600){
     R.stage = 3; R.focused = false;
     document.querySelectorAll('#txt .peekw').forEach(x => x.classList.remove('peekw'));
     const e = E[R.pos]; R.hint++; if (voiceOn()) speak([pick('listen'), wordAudio(e.k)]); markAt(R.pos, 'h'); R.pos++; R.started = true; R.buf = []; R.lastOk = now;
@@ -1121,8 +1122,9 @@ function tilawaEngine(){
     if (e.type === 'position'){
       { const o = e.observed && e.observed[0]; const ii = o ? o.word.ayah * 1000 + o.word.word : -1; if (e.state === 'locked' && ii !== lastI){ lastI = ii; lastPos = Date.now(); } }
       const o = e.observed && e.observed[0];
-      if (!o || (e.state !== 'locked' && e.state !== 'acquiring')) return;
+      if (!o || e.state !== 'locked') return;          // «يبحث/مبهم» تخمين من المحرك: لا نبني عليه شيئاً
       const i = idxOf(o.word); if (i < 0) return;
+      const firstLock = !R.lockedOnce; R.lockedOnce = true;
       R.started = true; R.lastOk = Date.now(); R.heard = i;
       const now = Date.now();
       if (R.hold != null && Date.now() < (R.ignorePosUntil || 0)) return;
@@ -1146,7 +1148,7 @@ function tilawaEngine(){
       if (i >= R.pos){
         const jump = i - R.pos >= 2;
         if (i > R.pos && R.started) R.jumpAt = { from: R.pos, to: i, at: now };
-        if (i - R.pos >= 2 && R.started && $('#modeS').value !== 'ask'){   // قفز كلمتين فأكثر: إن لم يحكم المحرك خلال لحظة نحكم نحن
+        if (i - R.pos >= 2 && !firstLock && $('#modeS').value !== 'ask'){   // قفز كلمتين فأكثر: إن لم يحكم المحرك خلال لحظة نحكم نحن
           const from = R.pos, to = i, t0 = now; R.jumpPending = (R.jumpPending || 0) + 1;
           setTimeout(() => {
             R.jumpPending = Math.max(0, (R.jumpPending || 1) - 1);
@@ -1191,7 +1193,8 @@ function tilawaEngine(){
       if (TAJ[e.errorClass]) return;
       // أحكام الحركات أقل ثقة: لا ننبّه إلا إذا كان المحرك متأكداً
       if (/^(short_vowel|long_vowel|vowel_length)$/.test(e.errorClass) && (e.confidence || 0) < 0.8) return;
-      if (/^(consonant_|missing_shadda)/.test(e.errorClass) && (e.confidence || 0) < 0.6) return;                                  // التجويد: يُضاف لاحقاً
+      if (/^(consonant_|missing_shadda)/.test(e.errorClass) && (e.confidence || 0) < 0.6) return;
+      if (/^consonant_|^wrong_word$/.test(e.errorClass) && i >= 0 && /^ٱ/.test(E[i].w) && cons(e.expected).replace(/^ء/, '') === cons(e.observed).replace(/^ء/, '')) return;   // همزة وصل عند الوصل                                  // التجويد: يُضاف لاحقاً
       if (false){                                         // ملاحظة تجويد: ينبّه ولا يوقفك
         if (e.state === 'confirmed' && i >= 0 && R.hold == null){ R.tj = (R.tj || 0) + 1; E[i].el.classList.add('tjw'); say('warn', `تنبيه تجويد: ${TAJ[e.errorClass]} في ${q(E[i].w)}`); if (voiceOn()) speak([pick('tj_' + e.errorClass)]); R.badAt = Date.now(); logE('say tajweed'); }
         return;
