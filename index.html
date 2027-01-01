@@ -167,7 +167,7 @@ body.focus .bar .f,body.focus .bar .modes{opacity:.45;pointer-events:none}
           <label>التلقين بعد <select id="hintS"><option value="0">بدون</option><option value="5">٥ ثوانٍ</option><option value="8" selected>٨ ثوانٍ</option><option value="12">١٢ ثانية</option></select></label>
         </div>
         <div class="msg" id="msg">اختر السورة والآيات ثم اضغط «ابدأ التسميع» واقرأ من حفظك.</div>
-        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:6px"><button id="logB" type="button" style="background:none;border:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:0">نسخ سجل الجلسة</button><span>الإصدار: ١ يناير — ٢٠</span></div>
+        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:6px"><button id="logB" type="button" style="background:none;border:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:0">نسخ سجل الجلسة</button><span>الإصدار: ١ يناير — ٢١</span></div>
         <div style="font-size:11px;color:var(--mute);margin-top:4px">السماع بمحرك «تلاوة» مفتوح المصدر (tilawa.dev، النموذج بترخيص CC BY 4.0) · النص المرجعي: <a href="https://tanzil.net" target="_blank" rel="noopener" style="color:inherit">tanzil.net</a></div>
         <div class="heard" id="heard"></div>
         <div class="kb" id="kb" hidden>
@@ -524,7 +524,7 @@ function recite(k, n){
     if (sg && sg.length){
       const m = TL_MERGE[surah + ':' + v], we = w + n - 1, te = (m && we >= m) ? we + 1 : we;
       const a = sg.find(x => x[0] === tlOf(v, w)), b = sg.find(x => x[0] === te) || sg[sg.length - 1];
-      if (a && b && b[2] > a[1]) return `${S.url}#t=${(a[1] / 1000).toFixed(2)},${(b[2] / 1000 + 0.2).toFixed(2)}`;
+      if (a && b && b[2] > a[1]) return `${S.url}#t=${Math.max(0, a[1] / 1000 - 0.15).toFixed(2)},${(b[2] / 1000 + 0.45).toFixed(2)}`;
     }
     return n === 1 ? [wbw(k), ayahUrl(v)] : ayahUrl(v);
   })();
@@ -695,7 +695,7 @@ function nag(kind){
   say('bad', kind === 'still' ? 'لا، ما زالت خطأ. أعدها أو قل «رُدّ»' : `قف! ارجع — عندك خطأ في الآية ${ar(ayahOf(R.hold))}، لا تتجاوزه`);
   speak([pick(kind === 'still' ? 'still' : 'stop')]); try { navigator.vibrate && navigator.vibrate(200); } catch(_) {}
 }
-const APPV = '١ يناير — ٢٠';
+const APPV = '١ يناير — ٢١';
 const askMode = () => $('#modeS').value !== 'now';       // التصحيح ينتظر «رُدّ»
 const alertMode = () => $('#modeS').value === 'alert';  // لكن التنبيه فوري
 $('#modeS').value = LS.get('q_mode_v', 0) === 2 ? LS.get('q_mode', 'alert') : 'alert';
@@ -715,7 +715,7 @@ function reply(ev){
   if (!R.on) return;
   // ردّ واحد لكل طلب: لا يعيد الرد وهو ما زال يرد، ولا لأن قراءتك للكلمة بعد الرد بدت كأنها «رُدّ»
   const now = Date.now(), byHand = !!(ev && ev.type === 'click');
-  if (now - (R.lastReply || 0) < (byHand ? 1500 : 7000)) return;
+  if (now - (R.lastReply || 0) < (byHand ? 1500 : 3500)) return;
   if (!byHand && R.replying) return;
   R.lastReply = now; R.lastCmd = now; R.replying = true;
   // بعد الرد: تكمل من الكلمة نفسها، فلا يطالبك بالرجوع لما قبلها
@@ -735,7 +735,7 @@ function reply(ev){
     const e = E[R.hold]; say('bad', `الصواب ${q(e.w)} — أعدها الآن`); speak([pick('hear'), recite(e.k, 2)]);
   } else if (R.pos < E.length){
     const e = E[R.pos]; R.hint++; markAt(R.pos, 'h'); R.pos++; R.started = true; R.buf = []; R.lastOk = Date.now();
-    say('warn', `تلقين: ${q(e.w)} — أكمل من بعدها`); speak([pick('listen'), wordAudio(e.k)]);
+    say('warn', `تلقين: ${q(e.w)} — أكمل من بعدها`); speak([pick('listen'), recite(e.k, 2)]);
     setCur(); if (R.pos >= E.length) finish(true);
   }
 }
