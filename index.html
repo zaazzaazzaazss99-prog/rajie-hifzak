@@ -167,7 +167,7 @@ body.focus .bar .f,body.focus .bar .modes{opacity:.45;pointer-events:none}
           <label>التلقين بعد <select id="hintS"><option value="0">بدون</option><option value="5">٥ ثوانٍ</option><option value="8" selected>٨ ثوانٍ</option><option value="12">١٢ ثانية</option></select></label>
         </div>
         <div class="msg" id="msg">اختر السورة والآيات ثم اضغط «ابدأ التسميع» واقرأ من حفظك.</div>
-        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:6px"><button id="logB" type="button" style="background:none;border:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:0">نسخ سجل الجلسة</button><span>الإصدار: ٢٩ ديسمبر — ١٧</span></div>
+        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:6px"><button id="logB" type="button" style="background:none;border:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:0">نسخ سجل الجلسة</button><span>الإصدار: ١ يناير — ١٨</span></div>
         <div style="font-size:11px;color:var(--mute);margin-top:4px">السماع بمحرك «تلاوة» مفتوح المصدر (tilawa.dev، النموذج بترخيص CC BY 4.0) · النص المرجعي: <a href="https://tanzil.net" target="_blank" rel="noopener" style="color:inherit">tanzil.net</a></div>
         <div class="heard" id="heard"></div>
         <div class="kb" id="kb" hidden>
@@ -676,7 +676,7 @@ function apply(ev){
   if (vo && bad){ const now = Date.now(); if (now - (R.lastAlertV || 0) < 3000 || R.replying) vo = null; else R.lastAlertV = now; }   // لا يتتابع صوت «انتبه»
   if (vo) speak(vo);
   if (bad){ R.badAt = Date.now(); say('bad', 'انتبه! ' + bad); if (!voiceOn()){ beep(330, .35, .18); setTimeout(() => beep(260, .4, .18), 180); } try { navigator.vibrate && navigator.vibrate(200); } catch(_) {} R.lastOk = Date.now(); }
-  else if (ev.length && !(Date.now() - (R.badAt || 0) < 4000)) say('', askMode() ? 'أسمعك… قل «رُدّ» متى ما أردت أن أرد عليك.' : 'أحسنت، تابع…');
+  else if (ev.length && !(Date.now() - (R.badAt || 0) < 4000) && !/^أسمعك|^أحسنت، تابع/.test($('#msg').textContent)) say('', askMode() ? 'أسمعك… قل «رُدّ» متى ما أردت أن أرد عليك.' : 'أحسنت، تابع…');
   setCur();
   if (R.pos >= E.length){ if (dict && dict.drain) dict.drain(); else finish(true); }
 }
@@ -695,7 +695,7 @@ function nag(kind){
   say('bad', kind === 'still' ? 'لا، ما زالت خطأ. أعدها أو قل «رُدّ»' : `قف! ارجع — عندك خطأ في الآية ${ar(ayahOf(R.hold))}، لا تتجاوزه`);
   speak([pick(kind === 'still' ? 'still' : 'stop')]); try { navigator.vibrate && navigator.vibrate(200); } catch(_) {}
 }
-const APPV = '٢٩ ديسمبر — ١٧';
+const APPV = '١ يناير — ١٨';
 const askMode = () => $('#modeS').value !== 'now';       // التصحيح ينتظر «رُدّ»
 const alertMode = () => $('#modeS').value === 'alert';  // لكن التنبيه فوري
 $('#modeS').value = LS.get('q_mode_v', 0) === 2 ? LS.get('q_mode', 'alert') : 'alert';
@@ -824,9 +824,9 @@ async function refreshSess(){
 }
 setInterval(() => {
   if (!R.on) return;
-  if (R.on && R.hold != null && !R.holdBack && !R.replying && !muted() && !R.autoGuided && dict && dict.isTilawa){
+  if (R.on && R.hold != null && !R.replying && !muted() && !R.autoGuided && dict && dict.isTilawa){
     const t = Date.now();
-    if (t - (R.holdAt || t) > 7000 && t - (R.lastSpeech || 0) > 5000 && t - Math.max(R.voiceEnd || 0, R.lastReply || 0) > 5000){
+    if (t - (R.holdAt || t) > 7000 && t - (R.lastSpeech || 0) > 4000 && t - (R.lastOk || 0) > 7000 && t - Math.max(R.voiceEnd || 0, R.lastReply || 0) > 5000){
       R.autoGuided = true; logE('silence on error → guide'); reply();      // سكتَّ بعد الخطأ: يسمّعك الصواب كما يفعل الشيخ
     }
   }
@@ -1086,6 +1086,14 @@ function tilawaEngine(){
     }
     return t;
   }
+  // كم كلمة يغطيها النص الناقص؟ نقارن عدد حروفه بحروف الكلمات من موضعه
+  const bare = w => w.replace(/[^\u0621-\u064A]/g, '').replace(/[اوىيٱ]/g, '');
+  function spanWords(e, i){
+    const L = cons(e.expected).replace(/[اوىي]/g, '').length; if (!L || i < 0) return 0;
+    let sum = 0, best = 1, bd = 1e9;
+    for (let n = 1; n <= 40 && E[i + n - 1]; n++){ sum += bare(E[i + n - 1].w).length; const d = Math.abs(sum - L); if (d < bd){ bd = d; best = n; } if (sum > L + 4) break; }
+    return best;
+  }
   const kindOf = (e, i) => {
     if (/^consonant_/.test(e.errorClass)) return refine('letter', i);
     if (/^(short_vowel|long_vowel|vowel_length)$/.test(e.errorClass)) return refine('haraka', i);
@@ -1095,11 +1103,13 @@ function tilawaEngine(){
       if (a && b){ if (a === b) return refine('haraka', i); if (lev(a, b) <= 1 && a.length >= 2) return refine('letter', i); }
       return refine('wrong', i);
     }
+    const n = spanWords(e, i);
+    if (n){ const e0 = ayEnd(i); if (i === ayStart(i) && i + n - 1 >= e0) return 'ayah'; return n >= 2 ? 'many' : 'skip'; }
     return refine(e.errorClass === 'skipped_passage' ? 'many' : 'skip', i);
   };
   // «رُدّ» يسمعها المحرك كلمة زائدة أو خاطئة: نأخذها أمراً (يعمل على الآيفون أيضاً)
   const cmdIds = new Set();
-  const isReply = e => { const c = cons(e.observed); return /^(رد|ردد)(ه|علي|عليي)?$/.test(c); };
+  const isReply = e => { const c = cons(e.observed); return /^ر{1,2}د{0,2}(ه|علي|عليي)?$/.test(c) && (e.errorClass === 'added_word' || c.includes('د')); };
   const idxOf = w => { if (!w || w.surah !== surah) return -1; const k = w.ayah + ':' + tlWord(w.surah, w.ayah, w.word); return E.findIndex(e => e.k === k); };
   function onEvent(e){
     try {
@@ -1115,6 +1125,7 @@ function tilawaEngine(){
       const i = idxOf(o.word); if (i < 0) return;
       R.started = true; R.lastOk = Date.now(); R.heard = i;
       const now = Date.now();
+      if (R.hold != null && Date.now() < (R.ignorePosUntil || 0)) return;
       if (R.hold != null){
         const b = R.hold;
         if (i <= b){ R.backSeen = Date.now(); if (!R.holdBack){ R.holdBack = true; R.holdBackAt = Date.now(); badIds.clear(); logE('went back to ' + E[i].k); } R.holdPass = 0; R.pos = Math.min(i + 1, b); setCur(); return; }
@@ -1161,6 +1172,7 @@ function tilawaEngine(){
       if (cmdIds.has(e.id)) return;
       if ((e.state === 'suspected' || e.state === 'confirmed') && (e.errorClass === 'added_word' || e.errorClass === 'wrong_word') && isReply(e) && !(E[i] && E[i].n === 'رد')){
         cmdIds.add(e.id); pending.delete(e.id); sus.delete(e.id);
+        R.ignorePosUntil = Date.now() + 1500;          // المحرك قد يحسب «رُدّ» كلمة من الآية: لا نعدّها قراءة
         if (Date.now() - (R.lastCmd || 0) > 2500) reply();
         return;
       }
@@ -1213,7 +1225,7 @@ function tilawaEngine(){
     if (r < 0.05) floor = floor * 0.98 + r * 0.02;          // مستوى الضجيج حولك
     const thr = Math.max(0.015, floor * 4);
     // متى نقبل «رُدّ»: واقف عند خطأ ولم ترجع بعد، أو متوقف عن القراءة (تطلب المساعدة)
-    const want = R.started && R.pos < E.length && ((R.hold != null && !R.holdBack) || (R.hold == null && now - (R.lastOk || now) > 1500));
+    const want = R.started && R.pos < E.length && (R.hold != null || (R.hold == null && now - (R.lastOk || now) > 1500));
     if (busy || !want){ seg = null; return; }
     if (r > thr){ if (!seg) seg = { a: now, b: now }; else seg.b = now; return; }
     if (seg && now - seg.b > 300){
