@@ -167,7 +167,7 @@ body.focus .bar .f,body.focus .bar .modes{opacity:.45;pointer-events:none}
           <label>التلقين بعد <select id="hintS"><option value="0">بدون</option><option value="5">٥ ثوانٍ</option><option value="8" selected>٨ ثوانٍ</option><option value="12">١٢ ثانية</option></select></label>
         </div>
         <div class="msg" id="msg">اختر السورة والآيات ثم اضغط «ابدأ التسميع» واقرأ من حفظك.</div>
-        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:6px"><button id="logB" type="button" style="background:none;border:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:0">نسخ سجل الجلسة</button><span>الإصدار: ١ يناير — ١٨</span></div>
+        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:6px"><button id="logB" type="button" style="background:none;border:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:0">نسخ سجل الجلسة</button><span>الإصدار: ١ يناير — ١٩</span></div>
         <div style="font-size:11px;color:var(--mute);margin-top:4px">السماع بمحرك «تلاوة» مفتوح المصدر (tilawa.dev، النموذج بترخيص CC BY 4.0) · النص المرجعي: <a href="https://tanzil.net" target="_blank" rel="noopener" style="color:inherit">tanzil.net</a></div>
         <div class="heard" id="heard"></div>
         <div class="kb" id="kb" hidden>
@@ -695,7 +695,7 @@ function nag(kind){
   say('bad', kind === 'still' ? 'لا، ما زالت خطأ. أعدها أو قل «رُدّ»' : `قف! ارجع — عندك خطأ في الآية ${ar(ayahOf(R.hold))}، لا تتجاوزه`);
   speak([pick(kind === 'still' ? 'still' : 'stop')]); try { navigator.vibrate && navigator.vibrate(200); } catch(_) {}
 }
-const APPV = '١ يناير — ١٨';
+const APPV = '١ يناير — ١٩';
 const askMode = () => $('#modeS').value !== 'now';       // التصحيح ينتظر «رُدّ»
 const alertMode = () => $('#modeS').value === 'alert';  // لكن التنبيه فوري
 $('#modeS').value = LS.get('q_mode_v', 0) === 2 ? LS.get('q_mode', 'alert') : 'alert';
@@ -1147,8 +1147,9 @@ function tilawaEngine(){
         const jump = i - R.pos >= 2;
         if (i > R.pos && R.started) R.jumpAt = { from: R.pos, to: i, at: now };
         if (i - R.pos >= 2 && R.started && $('#modeS').value !== 'ask'){   // قفز كلمتين فأكثر: إن لم يحكم المحرك خلال لحظة نحكم نحن
-          const from = R.pos, to = i, t0 = now;
+          const from = R.pos, to = i, t0 = now; R.jumpPending = (R.jumpPending || 0) + 1;
           setTimeout(() => {
+            R.jumpPending = Math.max(0, (R.jumpPending || 1) - 1);
             if (!R.on || R.hold != null) return;
             for (let k = from; k < to; k++) if (E[k].el.classList.contains('ok') || (R.flagged && R.flagged[k])) return;
             if (R.backTo != null && R.backTo < to && R.backAt > t0) return;          // رجع وقرأها
@@ -1156,9 +1157,9 @@ function tilawaEngine(){
             if (kd === 'ayah') while (!(at === ayStart(at) && ayEnd(at) < to)) at++;
             R.flagged = R.flagged || {}; R.flagged[at] = 1;
             logE(`jump ${E[from].k}→${E[to].k} = ${kd}`); apply([{ t: kd, i: at }]);
-          }, 1600);
+          }, 1000);
         }                                   // قفز كلمات: نمهل المحرك ليحكم قبل إظهارها
-        for (let j = Math.max(0, R.pos - 1); j < i; j++) if (!passed.has(j) && !E[j].el.classList.contains('ok')) passed.set(j, jump && j >= R.pos ? now + 2500 : now);
+        for (let j = Math.max(0, R.pos - 1); j < i; j++) if (!passed.has(j) && !E[j].el.classList.contains('ok')) { if (jump && j >= R.pos) continue; passed.set(j, now); }   // الكلمات المقفوزة لا تُظهَر كأنها قُرئت
         R.pos = i + 1; setCur();
         if (i >= E.length - 1) setTimeout(() => { if (R.on) { passed.set(i, 0); revealTick(true); } }, 900);
       }
@@ -1296,6 +1297,8 @@ function tilawaEngine(){
     async drain(){                                 // وصل لآخر كلمة: ننتظر قليلاً ثم نحسم ما تبقى وننهي
       if (draining) return; draining = true;
       await new Promise(r => setTimeout(r, 1200));
+      while (R.on && R.jumpPending) await new Promise(r => setTimeout(r, 200));   // حكم قفزة معلّق
+      if (!R.on || R.hold != null){ draining = false; logE('end held: fix first'); return; }   // عليك خطأ: لا ينتهي التسميع حتى تصحّحه
       release(); await endSession();
       clearInterval(revealT); if (R.on) revealTick(true);
       if (R.on) finish(true);
